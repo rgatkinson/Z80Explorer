@@ -1,6 +1,7 @@
 #ifndef CLASSTRICKBOX_H
 #define CLASSTRICKBOX_H
 
+#include <QAtomicInt>
 #include <QObject>
 
 // Defines the layout of the trickbox control area
@@ -33,6 +34,7 @@ public:
 
     void reset();                           // Reset the control counters etc.
     void onTick(uint ticks);                // Called by the simulator on every half-clock tick
+    void breakAtPC(int pc);                 // Stops running when PC arrives at the address; a negative address disarms it
     Q_PROPERTY(bool enabled MEMBER m_trickEnabled) //* Enables or disables trickbox control
     Q_PROPERTY(uint rom MEMBER m_rom)       //* Designates the initial memory block as read-only
 
@@ -74,6 +76,8 @@ private:
     QString m_lastLoadedHex;                // File name of the last loaded hex code
     quint16 m_bpnet {};                     // Net number to check for break
     quint8 m_bpval {};                      // Value to break at
+    QAtomicInt m_bppc {-1};                 // PC address to break at, or -1 when disarmed (set by the GUI, read by the sim thread)
+    QAtomicInt m_bppcLast {-1};             // PC on the previous tick, so the break fires on arrival rather than while PC stays
     struct zx *m_zx {};                     // Aux zx class
 };
 

@@ -719,9 +719,10 @@ QJsonObject ClassMcpServer::handleResourcesRead(const QJsonObject &req, int &htt
         httpStatus = 400;
         return makeError(id, InvalidParams, err);
     }
-    // resources/read is one of the CacheableResult methods, so it carries the freshness hint too.
+    // resources/read is one of the CacheableResult methods, so it carries the freshness hint too. A
+    // resource holding pin or net values is stale after one half-cycle, so it gets a zero lifetime.
     QJsonObject result = value.toObject();
-    result["ttlMs"]      = TOOLS_LIST_TTL_MS;
+    result["ttlMs"]      = ClassMcpTools::isLiveResource(uri) ? 0 : TOOLS_LIST_TTL_MS;
     result["cacheScope"] = "public";
     return makeResult(id, result);
 }

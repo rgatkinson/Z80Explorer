@@ -5,6 +5,7 @@
 #include "z80state.h"
 #include <QAtomicInteger>
 #include <QElapsedTimer>
+#include <QFuture>
 #include <QTimer>
 
 /*
@@ -19,6 +20,7 @@ public:
     void readState(z80state &z);        // Reads chip state into a state structure
     uint doReset();                     // Run chip reset sequence
     void doRunsim(uint ticks);          // Run the simulation for the given number of clocks
+    void stopAndWait();                 // Stops the run and waits for the sim thread to exit (GUI thread only)
     bool setPin(uint index, pin_t p);   // Sets an input pin to a value
     bool isRunning() { return m_runcount; }; // Returns true if the simulation is currently running
     uint16_t getPC()                    // Returns the current value of the PC register
@@ -28,7 +30,7 @@ public:
 
 public slots:
     void onShutdown()                   // Called when the app is closing
-        { doRunsim(0); }                // Stop the running sim
+        { stopAndWait(); }              // Stop the running sim
 
 private slots:
     void onTimeout();                   // Dump z80 state every 500ms when running the simulation
@@ -93,6 +95,9 @@ private:
     QAtomicInt m_runcount {};           // Simulation thread down-counts this to exit
     QAtomicInt m_hcyclecnt {};          // Simulation half-cycle count (resets on each runstart event)
     QAtomicInt m_hcycletotal {};        // Total simulation half-cycle count (resets on a chip reset)
+    // The sim thread of the last run. m_runcount drops to zero the moment a stop is requested, while the
+    // thread is still finishing its current halfCycle(); only this future says when it has really left.
+    QFuture<void> m_future;
 };
 
 #endif // CLASSSIMZ80_H

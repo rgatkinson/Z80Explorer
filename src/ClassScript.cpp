@@ -129,7 +129,9 @@ void ClassScript::eq(QVariant n)
 {
     bool ok = false;
 
-    net_t net = n.toUInt(&ok);
+    // Range-check before narrowing to net_t, or a number past 65535 would alias a valid net
+    const uint num = n.toUInt(&ok);
+    net_t net = (ok && (num < MAX_NETS)) ? net_t(num) : 0;
     if (!ok)
     {
         QString name = n.toString();

@@ -2,6 +2,7 @@
 #include "ClassSimZ80.h"
 #include <QDebug>
 #include <QStringBuilder>
+#include <QThread>
 #include <QtConcurrent>
 
 ClassSimZ80::ClassSimZ80()
@@ -97,35 +98,55 @@ bool ClassSimZ80::setPin(uint index, pin_t p)
  */
 void ClassSimZ80::doRunsim(uint ticks)
 {
-    if (!m_runcount && !ticks) // For Stop signal (ticks=0), do nothing if the sim thread is not running
-        return;
-    if (m_runcount) // If the sim thread is already running, simply set the new tick count limiter
-        m_runcount = ticks;
-    else
+    // If the sim thread is running, simply set the new tick count limiter; zero stops it. This is also how the
+    // trickbox stops a run from inside the sim thread. The compare-and-swap only succeeds while the thread is
+    // still counting down, so a thread that has already decided to exit is never handed a count it would ignore.
+    for (int cur = m_runcount.loadAcquire(); cur > 0; cur = m_runcount.loadAcquire())
     {
-        emit ::controller.onRunStarting(ticks);
-        if (ticks < 3) // Optimize for special cases of up to 2 half-cycle steps, makes the interaction more responsive
-        {
-            while (ticks--)
-                halfCycle();
-            emit ::controller.onRunStopped(m_hcycletotal);
-        }
-        else // If the sim thread is not running, start it and set the tick count limiter
-        {
-            m_runcount = ticks;
-            m_timer.start(500);
-            m_elapsed.start();
-            m_hcyclecnt = 0;
-            // Code in this block will run in another thread
-            QFuture<void> future = QtConcurrent::run([=]()
-            {
-                while (m_runcount.fetchAndAddOrdered(-1) > 0)
-                    halfCycle();
-                m_runcount = 0;
-                emit ::controller.onRunStopped(m_hcycletotal);
-            });
-        }
+        if (m_runcount.testAndSetOrdered(cur, int(ticks)))
+            return;
     }
+    if (!ticks) // For Stop signal (ticks=0), do nothing if the sim thread is not running
+        return;
+
+    // A sim thread that was just told to stop may still be finishing its last halfCycle(). Starting now would
+    // run a second thread (or the inline steps below) alongside it, both rewriting the netlist.
+    m_future.waitForFinished();
+
+    emit ::controller.onRunStarting(ticks);
+    if (ticks < 3) // Optimize for special cases of up to 2 half-cycle steps, makes the interaction more responsive
+    {
+        while (ticks--)
+            halfCycle();
+        emit ::controller.onRunStopped(m_hcycletotal);
+    }
+    else // If the sim thread is not running, start it and set the tick count limiter
+    {
+        m_runcount = ticks;
+        m_timer.start(500);
+        m_elapsed.start();
+        m_hcyclecnt = 0;
+        // Code in this block will run in another thread
+        m_future = QtConcurrent::run([=]()
+        {
+            while (m_runcount.fetchAndAddOrdered(-1) > 0)
+                halfCycle();
+            m_runcount = 0;
+            emit ::controller.onRunStopped(m_hcycletotal);
+        });
+    }
+}
+
+/*
+ * Stops the simulation and returns only once the sim thread has left halfCycle(), so the caller may then
+ * change state the sim thread reads. Must not be called from the sim thread itself, which would wait for
+ * itself; the trickbox stops a run from there with doRunsim(0).
+ */
+void ClassSimZ80::stopAndWait()
+{
+    Q_ASSERT(QThread::currentThread() == thread());
+    doRunsim(0);
+    m_future.waitForFinished();
 }
 
 /*
@@ -133,12 +154,8 @@ void ClassSimZ80::doRunsim(uint ticks)
  */
 uint ClassSimZ80::doReset()
 {
-    // If the simulation is running, stop it instead
-    if (m_runcount)
-    {
-        m_runcount = 0;
-        return 0;
-    }
+    // A run in progress is stopped first: resetting under the sim thread would race it on the whole netlist
+    stopAndWait();
 
     // Initialize control pins
     set(0, "_reset");
@@ -212,7 +229,9 @@ inline void ClassSimZ80::halfCycle()
         watch *w = ::controller.getWatch().getFirst(it);
         while (w != nullptr)
         {
-            pin_t bit = readBit(w->name);
+            // Sample by net number, as the AVX2 sim does: a watch on an unnamed net carries its number as its
+            // name, which a name lookup would resolve to net 0. Buses (n == 0) get the no-data value.
+            pin_t bit = (w->n) ? readBit(w->n) : 3;
             ::controller.getWatch().append(w, m_hcycletotal, bit);
 
             w = ::controller.getWatch().getNext(it);

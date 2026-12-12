@@ -76,6 +76,10 @@ public:
     QJsonArray resourcesList() const;
     QJsonArray resourceTemplatesList() const;
     QJsonValue readResource(const QString &uri, QString &err);
+    // True for the resources that carry simulation state (pin and net values), which a client must not
+    // cache: they change with every half-cycle, unlike the topology the others describe.
+    static bool isLiveResource(const QString &uri)
+        { return (uri == QLatin1String("z80://pins")) || uri.startsWith(QLatin1String("z80://net/")); }
 
     // Prompts: the investigations this project repeats, so they do not have to be re-specified.
     QJsonArray promptsList() const;
@@ -217,6 +221,7 @@ private:
     };
     QVector<ActiveBreakpoint> m_breakpoints;
     int m_nextBreakpointId {1};
+    void armBreakpoints();              // Loads the registered breakpoints into their trickbox slots
 };
 
 #endif // CLASSMCPTOOLS_H

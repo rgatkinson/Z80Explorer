@@ -171,6 +171,31 @@ bool ClassController::init(QJSEngine *sc)
     // Initialize the schematic generation properties
     DialogEditSchematic::init();
 
+    // The command socket's handler is connected exactly once, here. m_server outlives every stop and restart
+    // of its listener, so connecting in startSocketServer() would add one more handler per restart and run
+    // each later command that many times.
+    connect(&m_server, &ClassServer::commandReceived, this, [this](const QString &command, QTcpSocket *sock)
+    {
+        qDebug() << "Processing command:" << command;
+        // Capture any text the script emits via ClassScript::print during this command so we can
+        // forward it back to the socket client. DockCommand and the log still receive the same signal
+        // in parallel, so on-screen output is unaffected
+        QStringList captured;
+        auto conn = connect(&m_script, &ClassScript::print, this,
+            [&captured](QString msg) { captured.append(msg); });
+        m_script.exec(command, /*echo=*/false);
+        disconnect(conn);
+        QByteArray reply;
+        for (const QString &m : captured)
+        {
+            reply.append(m.toUtf8());
+            if (!m.endsWith('\n'))
+                reply.append('\n');
+        }
+        reply.append("OK\n");
+        sock->write(reply);
+    });
+
     // Both background servers are runtime-configurable through Edit > Settings...
     // The defaults below come from AppTypes.h; QSettings overrides win once the user has made a choice.
     applyServerSettings();
@@ -251,9 +276,8 @@ void ClassController::applyServerSettings()
 }
 
 /*
- * Starts the command socket server and wires its commandReceived handler. The handler is connected
- * once per server-start (it is owned by the QTcpServer's child socket lifecycle), so re-entering this
- * function on a port change cleanly re-creates the connection.
+ * Starts the command socket server listening. Its commandReceived handler is connected once, in init(),
+ * because m_server itself lives across every stop and restart of the listener.
  */
 void ClassController::startSocketServer(quint16 port)
 {
@@ -264,28 +288,6 @@ void ClassController::startSocketServer(quint16 port)
     }
     qInfo() << "Command server is listening on port" << m_server.serverPort();
     qInfo() << "Send text commands (one per line) to this port.";
-
-    connect(&m_server, &ClassServer::commandReceived, this, [this](const QString &command, QTcpSocket *sock)
-    {
-        qDebug() << "Processing command:" << command;
-        // Capture any text the script emits via ClassScript::print during this command so we can
-        // forward it back to the socket client. DockCommand and the log still receive the same signal
-        // in parallel, so on-screen output is unaffected
-        QStringList captured;
-        auto conn = connect(&m_script, &ClassScript::print, this,
-            [&captured](QString msg) { captured.append(msg); });
-        m_script.exec(command, /*echo=*/false);
-        disconnect(conn);
-        QByteArray reply;
-        for (const QString &m : captured)
-        {
-            reply.append(m.toUtf8());
-            if (!m.endsWith('\n'))
-                reply.append('\n');
-        }
-        reply.append("OK\n");
-        sock->write(reply);
-    });
 }
 
 /*
@@ -294,6 +296,9 @@ void ClassController::startSocketServer(quint16 port)
 uint ClassController::doReset()
 {
     qDebug() << "Chip reset";
+    // Stop a run in progress before touching anything the sim thread uses: the watch buffers and the
+    // trickbox below are written by halfCycle(), and the reset itself rewrites the whole netlist
+    stopSim();
     m_watch.clear(); // Clear watch signal history
     m_trick.reset(); // Reset the control counters etc.
 #if USE_AVX2_SIM
@@ -303,6 +308,20 @@ uint ClassController::doReset()
 #endif
     emit onRunStopped(hcycle);
     return hcycle;
+}
+
+/*
+ * Stops the simulation and waits until the sim thread has left halfCycle(). Unlike doRunsim(0), which only
+ * asks the thread to stop, on return nothing is running, so the caller may change what the sim thread reads.
+ * GUI thread only.
+ */
+void ClassController::stopSim()
+{
+#if USE_AVX2_SIM
+    m_simz80avx2.stopAndWait();
+#else
+    m_simz80.stopAndWait();
+#endif
 }
 
 /*
@@ -374,45 +393,51 @@ const QString ClassController::formatBus(uint fmt, uint value, uint width, bool 
 }
 
 /*
- * Sets the name (alias) for a net.
- * In AVX2 mode the sim keeps its own name hash, so we update both.
+ * Applies one net-name operation and announces it. ClassNetlist is the authority: the AVX2 copy is updated,
+ * and the change announced, only when it accepted the operation, so that listeners such as ClassWatch never
+ * act on a change that did not happen. Refused while the simulation is running, because the listeners change
+ * the watchlist that the sim thread is walking. Returns true if the change was made.
  */
-void ClassController::setNetName(const QString name, const net_t net)
+bool ClassController::applyNetName(Netop op, const QString name, const net_t net)
 {
-    m_simz80.eventNetName(Netop::SetName, name, net);
+    if (isSimRunning())
+    {
+        qWarning() << "Net names cannot be changed while the simulation is running; stop it first";
+        return false;
+    }
+    if (!m_simz80.eventNetName(op, name, net))
+        return false;
 #if USE_AVX2_SIM
-    m_simz80avx2.eventNetName(Netop::SetName, name, net);
+    // In AVX2 mode the sim keeps its own name hash, so we update both
+    m_simz80avx2.eventNetName(op, name, net);
 #endif
-    emit eventNetName(Netop::SetName, name, net);
+    emit eventNetName(op, name, net);
     emit eventNetName(Netop::Changed, QString(), net);
+    return true;
+}
+
+/*
+ * Sets the name (alias) for a net
+ */
+bool ClassController::setNetName(const QString name, const net_t net)
+{
+    return applyNetName(Netop::SetName, name, net);
 }
 
 /*
  * Renames a net using the new name
- * In AVX2 mode the sim keeps its own name hash, so we update both.
  */
-void ClassController::renameNet(const QString name, const net_t net)
+bool ClassController::renameNet(const QString name, const net_t net)
 {
-    m_simz80.eventNetName(Netop::Rename, name, net);
-#if USE_AVX2_SIM
-    m_simz80avx2.eventNetName(Netop::Rename, name, net);
-#endif
-    emit eventNetName(Netop::Rename, name, net);
-    emit eventNetName(Netop::Changed, QString(), net);
+    return applyNetName(Netop::Rename, name, net);
 }
 
 /*
  * Deletes the current name of a specified net
- * In AVX2 mode the sim keeps its own name hash, so we update both.
  */
-void ClassController::deleteNetName(const net_t net)
+bool ClassController::deleteNetName(const net_t net)
 {
-    m_simz80.eventNetName(Netop::DeleteName, QString(), net);
-#if USE_AVX2_SIM
-    m_simz80avx2.eventNetName(Netop::DeleteName, QString(), net);
-#endif
-    emit eventNetName(Netop::DeleteName, QString(), net);
-    emit eventNetName(Netop::Changed, QString(), net);
+    return applyNetName(Netop::DeleteName, QString(), net);
 }
 
 /*

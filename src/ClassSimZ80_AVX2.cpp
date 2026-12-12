@@ -2,6 +2,7 @@
 #include "ClassController.h"
 #include <QFile>
 #include <QStringBuilder>
+#include <QThread>
 #include <QtConcurrent>
 
 ClassSimZ80_AVX2::ClassSimZ80_AVX2()
@@ -42,7 +43,7 @@ ClassSimZ80_AVX2::~ClassSimZ80_AVX2()
 
 void ClassSimZ80_AVX2::onShutdown()
 {
-    doRunsim(0); // Stop simulation
+    stopAndWait(); // Stop simulation
 }
 
 //=============================================================================
@@ -173,14 +174,22 @@ bool ClassSimZ80_AVX2::loadNetNames(const QString fileName, bool loadCustom)
                         }
                         else
                         {
+                            // Same steps as ClassNetlist::loadNetNames, so the two name tables agree: free the
+                            // name from whichever net holds it, then drop the net's own (base) name before
+                            // assigning the custom one. Leaving the base name mapped would make both resolve.
                             if (m_netnums.contains(name))
                             {
                                 net_t old = m_netnums[name];
                                 m_netnames[old] = QString();
                                 m_netnums.remove(name);
                             }
-                            m_netnames[n] = name;
-                            m_netnums[name] = n;
+                            if ((n != 0) && (n < MAX_NETS))
+                            {
+                                if (!m_netnames[n].isEmpty())
+                                    m_netnums.remove(m_netnames[n]);
+                                m_netnames[n] = name;
+                                m_netnums[name] = n;
+                            }
                         }
                     }
                     else
@@ -508,43 +517,60 @@ bool ClassSimZ80_AVX2::setPin(uint index, pin_t p)
 
 void ClassSimZ80_AVX2::doRunsim(uint ticks)
 {
-    if (!m_runcount && !ticks)
+    // If the sim thread is running, simply set the new tick count limiter; zero stops it. This is also how the
+    // trickbox stops a run from inside the sim thread. The compare-and-swap only succeeds while the thread is
+    // still counting down, so a thread that has already decided to exit is never handed a count it would ignore.
+    for (int cur = m_runcount.loadAcquire(); cur > 0; cur = m_runcount.loadAcquire())
+    {
+        if (m_runcount.testAndSetOrdered(cur, int(ticks)))
+            return;
+    }
+    if (!ticks)
         return;
-    if (m_runcount)
-        m_runcount = ticks;
+
+    // A sim thread that was just told to stop may still be finishing its last halfCycle(). Starting now would
+    // run a second thread (or the inline steps below) alongside it, both rewriting the netlist.
+    m_future.waitForFinished();
+
+    emit ::controller.onRunStarting(ticks);
+    if (ticks < 3)
+    {
+        while (ticks--)
+            halfCycle();
+        emit ::controller.onRunStopped(m_hcycletotal);
+    }
     else
     {
-        emit ::controller.onRunStarting(ticks);
-        if (ticks < 3)
+        m_runcount = ticks;
+        m_timer.start(500);
+        m_elapsed.start();
+        m_hcyclecnt = 0;
+        m_future = QtConcurrent::run([=]()
         {
-            while (ticks--)
+            while (m_runcount.fetchAndAddOrdered(-1) > 0)
                 halfCycle();
+            m_runcount = 0;
             emit ::controller.onRunStopped(m_hcycletotal);
-        }
-        else
-        {
-            m_runcount = ticks;
-            m_timer.start(500);
-            m_elapsed.start();
-            m_hcyclecnt = 0;
-            QFuture<void> future = QtConcurrent::run([=]()
-            {
-                while (m_runcount.fetchAndAddOrdered(-1) > 0)
-                    halfCycle();
-                m_runcount = 0;
-                emit ::controller.onRunStopped(m_hcycletotal);
-            });
-        }
+        });
     }
+}
+
+/*
+ * Stops the simulation and returns only once the sim thread has left halfCycle(), so the caller may then
+ * change state the sim thread reads. Must not be called from the sim thread itself, which would wait for
+ * itself; the trickbox stops a run from there with doRunsim(0).
+ */
+void ClassSimZ80_AVX2::stopAndWait()
+{
+    Q_ASSERT(QThread::currentThread() == thread());
+    doRunsim(0);
+    m_future.waitForFinished();
 }
 
 uint ClassSimZ80_AVX2::doReset()
 {
-    if (m_runcount)
-    {
-        m_runcount = 0;
-        return 0;
-    }
+    // A run in progress is stopped first: resetting under the sim thread would race it on the whole netlist
+    stopAndWait();
 
     set(0, "_reset");
     set(1, "clk");

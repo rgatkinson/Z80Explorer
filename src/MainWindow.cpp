@@ -113,7 +113,7 @@ void MainWindow::closeEvent(QCloseEvent *event)
         return event->ignore();
 
     qInfo() << "App shutdown...";
-    ::controller.doRunsim(0);           // The user just agreed to stop it; wind down before writing
+    ::controller.stopSim();             // The user just agreed to stop it; wait for the sim thread to exit before writing
 
     // Persist all user data before the session is torn down. This is the unattended save, so items
     // that would decline an automatic write get their say. A failure here loses a whole session's
@@ -203,8 +203,17 @@ void MainWindow::onEditWatchlist()
     DialogEditWatchlist dlg(this);
     dlg.setNodeList(::controller.getNetlist().getNetnames());
     dlg.setWatchlist(::controller.getWatch().getWatchlist());
-    if (dlg.exec() == QDialog::Accepted)
-        ::controller.getWatch().updateWatchlist(dlg.getWatchlist());
+    if (dlg.exec() != QDialog::Accepted)
+        return;
+    // The sim thread walks the watchlist on every half-cycle, so it cannot be replaced under a run
+    if (::controller.isSimRunning())
+    {
+        if (QMessageBox::warning(this, "Edit Watchlist", "Simulation is currently running. Do you want to stop it and apply the new watchlist?",
+            QMessageBox::Yes | QMessageBox::No, QMessageBox::No) == QMessageBox::No)
+            return;
+        ::controller.stopSim();
+    }
+    ::controller.getWatch().updateWatchlist(dlg.getWatchlist());
 }
 
 /*

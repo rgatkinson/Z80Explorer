@@ -132,10 +132,11 @@ public: // API
     // Simulator calls this on every half-clock cycle, controller will directly dispatch to modules that need it
     inline void onTick(uint ticks)          // Recieves the simulation half-cycle message and broadcast it to whomever needs it
         { m_trick.onTick(ticks); }
-    // Requests operations on net names; this class will dispatch those operations via eventNetName() signal
-    void setNetName(const QString name, const net_t); // Sets the name (alias) for a net
-    void renameNet(const QString name, const net_t); // Renames a net using the new name
-    void deleteNetName(const net_t);        // Deletes the current name of a specified net
+    // Requests operations on net names; this class will dispatch those operations via eventNetName() signal.
+    // Each returns false, changing nothing, if the netlist refused it or the simulation is running.
+    bool setNetName(const QString name, const net_t); // Sets the name (alias) for a net
+    bool renameNet(const QString name, const net_t); // Renames a net using the new name
+    bool deleteNetName(const net_t);        // Deletes the current name of a specified net
 
     // Misc utility functions
     bool compressFile(const QString &inFileName, const QString &outFileName); // Compresses a file, writing the result into another file
@@ -144,6 +145,7 @@ public: // API
 public slots:
     uint doReset();                         // Runs the chip reset sequence, returns the number of clocks thet reset took
     void doRunsim(uint ticks);              // Runs the simulation for the given number of clocks
+    void stopSim();                         // Stops the simulation and waits for the sim thread to exit (GUI thread only)
 
 signals:
     void onRunStarting(uint);               // Called by the sim when it is starting the simulation
@@ -171,7 +173,8 @@ private:
     ClassMcpTools  *m_mcpTools  {};         // MCP tool registry (lazily created on first MCP-server enable)
     ClassMcpServer *m_mcpServer {};         // MCP HTTP+JSON-RPC transport (lazily created; kept around once allocated)
     QVector<SaveItem> m_saveItems;          // Save registry, built in init()
-    void startSocketServer(quint16 port);   // Start the socket server and wire its commandReceived handler
+    void startSocketServer(quint16 port);   // Start the socket server listening (its handler is connected in init())
+    bool applyNetName(Netop op, const QString name, const net_t net); // Common body of the three net-name operations
 };
 
 extern ClassController controller;

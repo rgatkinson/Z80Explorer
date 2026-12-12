@@ -174,6 +174,10 @@ bool ClassNetlist::loadNetNames(const QString fileName, bool loadCustom)
                             // Custom file overrides previously assigned names
                             if (m_netnums.contains(name)) // Deletes the name if it's already in use
                                 eventNetName(Netop::DeleteName, QString(), m_netnums[name]);
+                            // A renamed net still carries its nodenames.js name at this point, and SetName
+                            // refuses to overwrite a name, so the rename would be lost: drop the old name first
+                            if ((n != 0) && (n < MAX_NETS) && !m_netnames[n].isEmpty())
+                                eventNetName(Netop::DeleteName, QString(), n);
                             eventNetName(Netop::SetName, name, n);
                             // A trailing "// ..." on a named-net line is authored by the user as that net's tip
                             if (n && !tip.isEmpty()) ::controller.getTip().set(tip, n);
@@ -363,52 +367,55 @@ bool ClassNetlist::verifyNetBus(const QString &name, net_t n)
  * Refuses to silently clobber existing assignments; callers that legitimately
  * need to replace a name must issue an explicit DeleteName first (the custom
  * netnames.js loader at loadNetNames() already follows this pattern).
+ * Returns true only if the name tables changed, so that the controller announces a change only when one
+ * happened; a refusal, or a SetName that is already in place, returns false.
  */
-void ClassNetlist::eventNetName(Netop op, const QString name, const net_t net)
+bool ClassNetlist::eventNetName(Netop op, const QString name, const net_t net)
 {
     if (op == Netop::SetName)
     {
         if ((net == 0) || (net >= MAX_NETS))
         {
             qWarning() << "setNetName: net index" << net << "out of range, refusing to set name" << name;
-            return;
+            return false;
         }
         if (m_netnums.contains(name) && m_netnums[name] == net) // Already set to this exact mapping
-            return;
+            return false;
         if (m_netnums.contains(name))
         {
             qWarning() << "setNetName: name" << name << "is already assigned to net" << m_netnums[name]
                        << "- refusing to steal it for net" << net;
-            return;
+            return false;
         }
         if (!m_netnames[net].isEmpty())
         {
             qWarning() << "setNetName: net" << net << "already has name" << m_netnames[net]
                        << "- refusing to overwrite with" << name;
-            return;
+            return false;
         }
         qDebug() << "Setting net name" << name << "for net" << net;
         m_netnames[net] = name;
         m_netnums[name] = net;
         m_netoverrides[net] = true;
+        return true;
     }
     else if (op == Netop::Rename)
     {
         if ((net == 0) || (net >= MAX_NETS))
         {
             qWarning() << "renameNet: net index" << net << "out of range, refusing to rename to" << name;
-            return;
+            return false;
         }
         if (m_netnames[net].isEmpty())
         {
             qWarning() << "renameNet: net" << net << "has no existing name - use SetName instead";
-            return;
+            return false;
         }
         if (m_netnums.contains(name) && m_netnums[name] != net)
         {
             qWarning() << "renameNet: name" << name << "is already assigned to net" << m_netnums[name]
                        << "- refusing to steal it for net" << net;
-            return;
+            return false;
         }
         qDebug() << "Renaming net" << net << "to" << name;
         QString oldName = m_netnames[net];
@@ -416,25 +423,28 @@ void ClassNetlist::eventNetName(Netop op, const QString name, const net_t net)
         m_netnames[net] = name;
         m_netnums[name] = net;
         m_netoverrides[net] = true;
+        return true;
     }
     else if (op == Netop::DeleteName)
     {
         if ((net == 0) || (net >= MAX_NETS))
         {
             qWarning() << "deleteNetName: net index" << net << "out of range";
-            return;
+            return false;
         }
         if (m_netnames[net].isEmpty())
         {
             qWarning() << "deleteNetName: net" << net << "has no name to delete";
-            return;
+            return false;
         }
         qDebug() << "Deleting name for net" << net;
         QString oldName = m_netnames[net];
         m_netnums.remove(oldName);
         m_netnames[net] = QString();
         m_netoverrides[net] = false;
+        return true;
     }
+    return false;
 }
 
 /*

@@ -771,6 +771,143 @@ def t_waveform_window_no_sentinel(c):
     assert 3 not in col, f"trailing no-data sentinel present: {col}"
 
 
+# ---- regression cases from doc/planning/code-review-2026-12-12.md ------------------------------
+
+def _start_free_run(c):
+    """Start an open-ended run the MCP busy guard does not hold, as the UI or a script would."""
+    c.tool_json("z80_eval_js", {"snippet": "run(0)"})
+    assert c.tool_json("z80_now")["running"], "the free run did not start"
+
+
+def t_reset_while_running(c):
+    """Regression (review item 1): z80_reset during a run used to stop it without resetting.
+
+    The sim's doReset() returned 0 when a run was in progress, after the controller had already
+    cleared the watch buffers under the live sim thread, so the reply claimed a reset that never
+    happened.
+    """
+    _start_free_run(c)
+    try:
+        r = c.tool_json("z80_reset")
+        assert r["hc"] > 0, f"reset reported {r['hc']} half-cycles; it did not run the reset sequence"
+        now = c.tool_json("z80_now")
+        assert not now["running"], now
+        assert now["hc"] == r["hc"], f"hc {now['hc']} after a reset that burned {r['hc']}"
+    finally:
+        c.tool_json("z80_stop")
+
+
+def t_name_and_watch_refused_while_running(c):
+    """Regression (review item 3): name and watchlist changes ran under a live sim thread.
+
+    Both edit the watchlist that halfCycle() walks through raw pointers. The rename here maps t1 to
+    its own name, so the check is harmless even if the refusal were missing.
+    """
+    _start_free_run(c)
+    try:
+        body = c.tool_raw("z80_rename_net", {"net": "t1", "name": "t1"})
+        res = body.get("result", {})
+        assert res.get("isError"), f"rename during a run should be refused: {body}"
+        assert "z80_stop" in json.dumps(body), body
+        body = c.tool_raw("z80_watchlist_add", {"nets": ["clk"]})
+        res = body.get("result", {})
+        assert res.get("isError"), f"watchlist_add during a run should be refused: {body}"
+    finally:
+        c.tool_json("z80_stop")
+
+
+def t_sample_window_takes_over_run(c):
+    """Regression (review item 2): z80_sample_window swapped the watchlist under a run in progress.
+
+    It now stops the run first, captures exactly the window asked for, and reports timed_out.
+    """
+    _start_free_run(c)
+    try:
+        n = 20
+        r = c.tool_json("z80_sample_window", {"nets": ["clk"], "halfcycles": n, "reset": False},
+                        timeout=60)
+        assert len(r["samples"]["clk"]) == n, len(r["samples"]["clk"])
+        assert r["timed_out"] is False and r["hc_requested"] == n, r
+        assert not c.tool_json("z80_now")["running"], "the run should have been taken over and ended"
+    finally:
+        c.tool_json("z80_stop")
+
+
+def t_break_pc_fires_and_resumes(c):
+    """Regression (review item 9): a pc breakpoint was recorded but nothing ever checked it."""
+    c.tool_json("z80_break_clear")
+    c.tool_json("z80_mem_write", {"addr": 0, "bytes": [0x00] * 16 + [0x76]})
+    c.tool_json("z80_reset")
+    try:
+        bp = c.tool_json("z80_break_add", {"pc": 8})
+        body = c.tool_raw("z80_break_add", {"pc": 9})
+        assert body.get("result", {}).get("isError"), f"a second pc breakpoint should be refused: {body}"
+        r = c.tool_json("z80_run", {"halfcycles": 0, "timeout_ms": 20000}, timeout=40)
+        assert r["stopped_by"] != "timeout" and r["pc_final"] == 8, r
+        # It fires on arrival, so resuming from the breakpoint moves on rather than stopping at once
+        r = c.tool_json("z80_run", {"halfcycles": 40}, timeout=40)
+        assert r["stopped_by"] == "count", r
+        c.tool_json("z80_break_clear", {"id": bp["id"]})
+    finally:
+        c.tool_json("z80_break_clear")
+
+
+def t_break_survives_until(c):
+    """Regression (review item 9): z80_run's `until` cleared a registered breakpoint on exit."""
+    c.tool_json("z80_break_clear")
+    c.tool_json("z80_mem_write", {"addr": 0, "bytes": [0x00] * 4 + [0x76]})
+    c.tool_json("z80_reset")
+    try:
+        c.tool_json("z80_break_add", {"net": "_halt", "value": 0})
+        c.tool_json("z80_run", {"halfcycles": 0, "until": {"cycle": 12}, "timeout_ms": 20000}, timeout=40)
+        r = c.tool_json("z80_run", {"halfcycles": 0, "timeout_ms": 20000}, timeout=40)
+        assert r["stopped_by"] != "timeout" and not r["still_running"], f"the HALT breakpoint did not fire: {r}"
+    finally:
+        c.tool_json("z80_break_clear")
+        c.tool_json("z80_stop")
+
+
+def t_numeric_net_ids(c):
+    """Regression (review item 10): numeric net ids were read as strings, giving "" and net 0."""
+    c.tool_json("z80_break_clear")
+    try:
+        bp = c.tool_json("z80_break_add", {"net": 604, "value": 1})
+        assert bp["kind"] == "net", bp
+    finally:
+        c.tool_json("z80_break_clear")
+    c.tool_json("z80_watchlist_add", {"nets": [604]})
+    c.tool_json("z80_reset")
+    c.tool_json("z80_run", {"halfcycles": 20})
+    now = c.tool_json("z80_now")["hc"]
+    r = c.tool_json("z80_waveform_window", {"nets": [604], "from_hc": now - 10, "to_hc": now})
+    assert set(r["samples"]) == {"604"}, f"unexpected keys: {sorted(r['samples'])}"
+    assert len(r["samples"]["604"]) > 1 and 3 not in r["samples"]["604"], r["samples"]["604"]
+
+
+def t_until_pc_exact(c):
+    """Regression (review item 12): until.pc was a 10 ms wall-clock poll that usually missed."""
+    c.tool_json("z80_break_clear")
+    c.tool_json("z80_mem_write", {"addr": 0, "bytes": [0x00] * 16 + [0x76]})
+    c.tool_json("z80_reset")
+    r = c.tool_json("z80_run", {"halfcycles": 0, "until": {"pc": 8}, "timeout_ms": 20000}, timeout=40)
+    assert r["stopped_by"] == "pc" and r["pc_final"] == 8, r
+
+
+def t_live_resource_ttl(c):
+    """Regression (review item 11): resources holding pin and net values were cacheable for an hour."""
+    assert c.call("resources/read", {"uri": "z80://pins"})["ttlMs"] == 0
+    assert c.call("resources/read", {"uri": "z80://net/clk"})["ttlMs"] == 0
+    assert c.call("resources/read", {"uri": "z80://nets"})["ttlMs"] > 0, "topology may still be cached"
+
+
+def t_eq_out_of_range(c):
+    """Regression (review item 7): eq() indexed the net-name array past its end."""
+    r = c.tool_json("z80_eval_js", {"snippet": "eq(5000)"})
+    assert "unknown net" in r["stdout"], r
+    r = c.tool_json("z80_eval_js", {"snippet": "eq(65536 + 40)"})
+    assert "unknown net" in r["stdout"], f"65536 + 40 must not alias net 40: {r}"
+
+
 def t_view_set_fractional_zoom(c):
     c.tool_json("z80_view_set", {"x": 3500, "y": 4000, "zoom": 2.5})
 
@@ -1027,6 +1164,17 @@ def main():
     s.run("z80_sample_window hc + mt arrays", lambda: t_sample_window_hc_and_mt(c))
     s.run("z80_sample_window ixy_d_phase window", lambda: t_sample_window_net_210(c))
     s.run("z80_waveform_window no sentinel", lambda: t_waveform_window_no_sentinel(c))
+
+    s.section("Regressions: code review 2026-12-12")
+    s.run("z80_reset during a run resets", lambda: t_reset_while_running(c))
+    s.run("name and watchlist changes refused during a run", lambda: t_name_and_watch_refused_while_running(c))
+    s.run("z80_sample_window takes over a run", lambda: t_sample_window_takes_over_run(c))
+    s.run("pc breakpoint fires and resumes", lambda: t_break_pc_fires_and_resumes(c))
+    s.run("breakpoint survives z80_run until", lambda: t_break_survives_until(c))
+    s.run("numeric net ids in break_add and waveform_window", lambda: t_numeric_net_ids(c))
+    s.run("eq() out of range", lambda: t_eq_out_of_range(c))
+    s.run("z80_run until.pc stops on the address", lambda: t_until_pc_exact(c))
+    s.run("live resources are not cacheable", lambda: t_live_resource_ttl(c))
 
     s.section("Tools: logic tree and the die view")
     s.run("z80_die_info", lambda: t_die_info(c))

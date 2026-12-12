@@ -55,6 +55,16 @@ DialogEditBuses::~DialogEditBuses()
  */
 void DialogEditBuses::accept()
 {
+    // Accepting rewrites the watchlist, which the sim thread walks on every half-cycle. Answering No
+    // leaves the dialog open with the edits intact.
+    if (::controller.isSimRunning())
+    {
+        if (QMessageBox::warning(this, "Edit Buses", "Simulation is currently running. Do you want to stop it and apply the bus changes?",
+            QMessageBox::Yes | QMessageBox::No, QMessageBox::No) == QMessageBox::No)
+            return;
+        ::controller.stopSim();
+    }
+
     ClassNetlist &Net = ::controller.getNetlist();
 
     // Sync up the watchlist to the updated class net buses

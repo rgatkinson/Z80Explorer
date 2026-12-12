@@ -216,6 +216,9 @@ Logic *ClassNetlist::getLogicTree(net_t net)
  */
 QString ClassNetlist::equation(net_t net)
 {
+    // Same guard as equationTreeJson(): the Logic constructor indexes the net arrays without a bounds check
+    if (!net || net >= MAX_NETS)
+        return QStringLiteral("unknown net");
     Logic *lr = getLogicTree(net);
     QString equation = lr->name % " = " % Logic::flatten(lr);
     Logic::purge(lr);

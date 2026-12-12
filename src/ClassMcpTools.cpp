@@ -48,6 +48,11 @@ static QString renderOutputDir()
 static const int MCP_BATCH_CAP      = 256;
 static const int MCP_BATCH_CAP_TREE = 16;
 
+// The watchlist is walked by the sim thread on every half-cycle, and a net-name change edits it too, so
+// both are refused while a run is in progress rather than performed underneath it.
+static const QString kNameWhileRunning  = QStringLiteral("Net names cannot be changed while the simulation is running. Call z80_stop first.");
+static const QString kWatchWhileRunning = QStringLiteral("The watchlist cannot be changed while the simulation is running. Call z80_stop first.");
+
 ClassMcpTools::ClassMcpTools(QObject *parent)
     : QObject(parent)
 {
@@ -503,7 +508,7 @@ void ClassMcpTools::registerDefaults()
     registerTool({
         "z80_run",
         "Run the simulation for N half-cycles, or until one of the `until` conditions fires. "
-        "`until` object fields: {pc:int, cycle:int, net:(string|int), value:0|1}. "
+        "`until` object fields: {pc:int, cycle:int, net:(string|int), value:0|1}; pc stops when PC arrives at the address. "
         "`timeout_ms` bounds wall-clock wait (default 30000). Returns stopped_by: 'cycle'|'pc'|'net'|'count'|'timeout'|'stop'.",
         schemaObject({
             {"halfcycles", schemaInt("Maximum half-cycles to run. 0 = until condition or stop.")},
@@ -696,7 +701,9 @@ void ClassMcpTools::registerDefaults()
 
     registerTool({
         "z80_break_add",
-        "Register a breakpoint. Provide exactly one of {pc, cycle, net+value}.",
+        "Register a breakpoint. Provide exactly one of {pc, cycle, net+value}. One breakpoint of each kind "
+        "can be active. A pc breakpoint stops when PC arrives at the address, so a run resumed there moves on. "
+        "z80_run re-arms them before every run, so they survive chip resets and `until`, until z80_break_clear removes them.",
         schemaObject({
             {"pc",    schemaInt()},
             {"cycle", schemaInt()},
@@ -1021,8 +1028,10 @@ void ClassMcpTools::applyToolMetadata()
         { "z80_watchlist_get",  "Read watchlist",          kRead,  true  },
         { "z80_sample_window",  "Capture net samples",     kWipe,  false },
 
-        { "z80_rename_net",     "Rename net",              kWrite, true  },
-        { "z80_delete_net_name","Delete net name",         kWipe,  true  },
+        // Not reentrant: a name change also changes the watchlist (ClassWatch::onNetName), which the run
+        // held by z80_run or z80_sample_window is walking on the sim thread.
+        { "z80_rename_net",     "Rename net",              kWrite, false },
+        { "z80_delete_net_name","Delete net name",         kWipe,  false },
         // Not reentrant: z80_sample_window swaps the watchlist for its own capture set and holds a
         // nested event loop, so a save arriving underneath it would persist that scratch list.
         { "z80_save",           "Save user data",          kSave,  false },
@@ -1169,29 +1178,22 @@ QJsonValue ClassMcpTools::hndRun(const QJsonObject &a, QString &)
         // larger value would wrap and then fire at the wrong time or never at all.
         if (wantCycle && ((untilCycle < 0) || (untilCycle > 0xFFFF)))
             return errorResult(QString("z80_run until.cycle must be 0..65535, got %1.").arg(untilCycle));
+        if (wantPc && ((untilPc < 0) || (untilPc > 0xFFFF)))
+            return errorResult(QString("z80_run until.pc must be 0..65535, got %1.").arg(untilPc));
 
+        // Load the registered breakpoints first: a chip reset clears the trickbox's cycle stop, and an
+        // earlier run's `until` may have taken a slot. The `until` conditions below then take precedence
+        // for this run only, and the registered ones are put back afterwards.
+        armBreakpoints();
         if (wantCycle)
             ::controller.getTrickbox().stopAt(quint16(untilCycle));
         if (wantNet)
             ::controller.getTrickbox().breakWhen(nid, quint8(untilValue));
-
-        // PC-based stop: poll via a QTimer that checks PC and aborts when matched
-        QTimer pcPoll;
-        QString stoppedBy;
+        // The trickbox checks PC on every half-cycle, so the stop lands on the address; a wall-clock poll
+        // would see only the PC that happened to be current when it woke, and miss the target.
         if (wantPc)
-        {
-            pcPoll.setInterval(10);
-            QObject::connect(&pcPoll, &QTimer::timeout, [&]() {
-                uint16_t pc = ::controller.getSimZ80().getPC();
-                if (int(pc) == untilPc)
-                {
-                    stoppedBy = "pc";
-                    ::controller.doRunsim(0);
-                    pcPoll.stop();
-                }
-            });
-            pcPoll.start();
-        }
+            ::controller.getTrickbox().breakAtPC(untilPc);
+        QString stoppedBy;
 
         // Arm the wait before starting the run. A run of one or two half-cycles completes inside
         // doRunsim() and emits onRunStopped from there, so connecting afterwards would miss the
@@ -1216,34 +1218,38 @@ QJsonValue ClassMcpTools::hndRun(const QJsonObject &a, QString &)
         // Only wait if the run is still in flight. A short run has already finished by now.
         if (::controller.isSimRunning())
             loop.exec();
-        pcPoll.stop();
         timeoutTimer.stop();
 
         // A timeout means we gave up waiting, not that the chip stopped. Halt it here: leaving the
         // worker running would keep rewriting the netlist under every value reported below.
         if (timedOut)
         {
-            ::controller.doRunsim(0);
-            // Only claim a timeout when nothing else already said why the run ended: the PC poll
-            // may have hit its target and simply not finished stopping in time.
-            if (stoppedBy.isEmpty())
-                stoppedBy = "timeout";
+            // Wait for the sim thread to exit, so the values below describe a chip that has stopped
+            ::controller.stopSim();
+            stoppedBy = "timeout";
         }
 
         if (stoppedBy.isEmpty())
         {
             const uint hcEnd = ::controller.getSimZ80().getCurrentHCycle();
             stoppedBy = ((halfcycles > 0) && ((hcEnd - hcStart) >= uint(halfcycles))) ? "count"
+                      : (wantPc && (int(::controller.getSimZ80().getPC()) == untilPc)) ? "pc"
                       : wantCycle ? "cycle"
                       : wantNet   ? "net"
                       : "stop";
         }
 
-        // Best-effort clear of cycle/net breakpoints we set
-        if (wantCycle)
-            ::controller.getTrickbox().stopAt(0);
-        if (wantNet)
-            ::controller.getTrickbox().breakWhen(0, 0);
+        // Give the slots our `until` used back to the registered breakpoints, or clear them
+        if (wantCycle || wantNet || wantPc)
+        {
+            if (wantCycle)
+                ::controller.getTrickbox().stopAt(0);
+            if (wantNet)
+                ::controller.getTrickbox().breakWhen(0, 0);
+            if (wantPc)
+                ::controller.getTrickbox().breakAtPC(-1);
+            armBreakpoints();
+        }
 
         QJsonObject r;
         r["ok"]          = true;
@@ -1408,13 +1414,17 @@ QJsonValue ClassMcpTools::hndWaveformWindow(const QJsonObject &a, QString &err)
         QJsonObject samples;
         for (const QJsonValue &nv : names)
         {
-            const QString name = nv.toString();
+            // Resolve to the key ClassWatch stores: a numeric id becomes its decimal string, and a name that
+            // exists nowhere is reported rather than read as net 0
+            const QString name = resolveWatchKey(nv, err);
+            if (name.isEmpty()) return QJsonValue{};
             watch *wp = w.find(name);
             QJsonArray arr;
             if (!wp)
             {
                 // Net not in watchlist: return single current value
-                arr.append(int(readBitByName(name)));
+                const net_t id = ::controller.getNetlist().get(name) ? ::controller.getNetlist().get(name) : net_t(name.toUInt());
+                arr.append(int(id ? readBitByNum(id) : readBitByName(name)));
             }
             else
             {
@@ -1825,38 +1835,91 @@ QJsonValue ClassMcpTools::hndPinSetAtPc(const QJsonObject &a, QString &err)
 QJsonValue ClassMcpTools::hndBreakAdd(const QJsonObject &a, QString &err)
 {
     return ClassMcpThreading::callOnMain([&]() -> QJsonValue {
-        ActiveBreakpoint bp;
-        bp.id = m_nextBreakpointId++;
-        if (a.contains("pc"))
-        {
-            bp.kind = "pc";
-            bp.arg1 = intArg(a, "pc", 0);
-            // No dedicated "stop at pc" engine; keep the record, hndRun polls PC on demand.
-        }
-        else if (a.contains("cycle"))
-        {
-            bp.kind = "cycle";
-            bp.arg1 = intArg(a, "cycle", 0);
-            ::controller.getTrickbox().stopAt(quint16(bp.arg1));
-        }
-        else if (a.contains("net"))
-        {
-            bp.kind = "net";
-            net_t nid = ::controller.getNetlist().get(strArg(a, "net"));
-            bp.arg1 = int(nid);
-            bp.arg2 = intArg(a, "value", 0);
-            if (nid == 0) { err = "unknown net"; return {}; }
-            ::controller.getTrickbox().breakWhen(nid, quint8(bp.arg2));
-        }
-        else
+        const int kinds = int(a.contains("pc")) + int(a.contains("cycle")) + int(a.contains("net"));
+        if (kinds != 1)
         {
             err = "break_add: provide exactly one of pc/cycle/net";
             return {};
         }
+
+        // Validate fully before arming anything, so a rejected call leaves the trickbox as it was
+        ActiveBreakpoint bp;
+        if (a.contains("pc"))
+        {
+            bp.kind = "pc";
+            bp.arg1 = intArg(a, "pc", -1);
+            if ((bp.arg1 < 0) || (bp.arg1 > 0xFFFF))
+            {
+                err = QString("break_add: pc must be 0..65535, got %1").arg(bp.arg1);
+                return {};
+            }
+        }
+        else if (a.contains("cycle"))
+        {
+            // The trickbox holds the cycle stop in 16 bits, and zero there means "no stop"
+            bp.kind = "cycle";
+            bp.arg1 = intArg(a, "cycle", 0);
+            if ((bp.arg1 < 1) || (bp.arg1 > 0xFFFF))
+            {
+                err = QString("break_add: cycle must be 1..65535, got %1").arg(bp.arg1);
+                return {};
+            }
+        }
+        else
+        {
+            bp.kind = "net";
+            QString nerr;
+            const net_t nid = resolveNetChecked(a.value("net"), nerr);
+            if (nid == 0)
+            {
+                err = QString("break_add: %1").arg(nerr);
+                return {};
+            }
+            bp.arg1 = int(nid);
+            bp.arg2 = intArg(a, "value", 0);
+            if ((bp.arg2 != 0) && (bp.arg2 != 1))
+            {
+                err = QString("break_add: value must be 0 or 1, got %1").arg(bp.arg2);
+                return {};
+            }
+        }
+
+        // The trickbox has one slot per kind, so a second breakpoint of a kind would silently replace the first
+        for (const ActiveBreakpoint &other : std::as_const(m_breakpoints))
+        {
+            if (other.kind == bp.kind)
+            {
+                err = QString("break_add: a %1 breakpoint is already set (id %2), and only one of each kind can be "
+                              "active. Clear it with z80_break_clear first.").arg(bp.kind).arg(other.id);
+                return {};
+            }
+        }
+
+        bp.id = m_nextBreakpointId++;
         m_breakpoints.append(bp);
+        armBreakpoints();
         QJsonObject r; r["id"] = bp.id; r["kind"] = bp.kind;
         return structuredResult(r);
     });
+}
+
+/*
+ * Loads every registered breakpoint into its trickbox slot. The slots do not keep them on their own: a chip
+ * reset clears the cycle stop, and z80_run's `until` borrows the cycle and net slots for one run. Slots of a
+ * kind with no registered breakpoint are left alone, since a script or the program under test may own them.
+ */
+void ClassMcpTools::armBreakpoints()
+{
+    ClassTrickbox &tb = ::controller.getTrickbox();
+    for (const ActiveBreakpoint &bp : std::as_const(m_breakpoints))
+    {
+        if (bp.kind == "cycle")
+            tb.stopAt(quint16(bp.arg1));
+        else if (bp.kind == "net")
+            tb.breakWhen(quint16(bp.arg1), quint8(bp.arg2));
+        else if (bp.kind == "pc")
+            tb.breakAtPC(bp.arg1);
+    }
 }
 
 QJsonValue ClassMcpTools::hndBreakClear(const QJsonObject &a, QString &)
@@ -1873,6 +1936,7 @@ QJsonValue ClassMcpTools::hndBreakClear(const QJsonObject &a, QString &)
                 cleared.append(bp.id);
                 if (bp.kind == "cycle") ::controller.getTrickbox().stopAt(0);
                 if (bp.kind == "net")   ::controller.getTrickbox().breakWhen(0, 0);
+                if (bp.kind == "pc")    ::controller.getTrickbox().breakAtPC(-1);
             }
             else
                 keep.append(bp);
@@ -2009,6 +2073,7 @@ QJsonValue ClassMcpTools::hndWatchlistAdd(const QJsonObject &a, QString &err)
     if (names.isEmpty()) { err = "Empty 'nets'"; return {}; }
 
     return ClassMcpThreading::callOnMain([&]() -> QJsonValue {
+        if (::controller.isSimRunning()) return errorResult(kWatchWhileRunning);
         ClassWatch &w = ::controller.getWatch();
         QStringList current = w.getWatchlist();
         QStringList added;
@@ -2322,6 +2387,11 @@ QJsonValue ClassMcpTools::hndSampleWindow(const QJsonObject &a, QString &err)
                 keys.append(key);
         }
 
+        // A run already in progress (from the UI, a script, or an earlier call that timed out) is walking
+        // the watchlist on the sim thread. Stop it, and wait for the thread to exit, before the watchlist
+        // is swapped below; this tool takes over the simulation in any case.
+        ::controller.stopSim();
+
         ClassWatch &w = ::controller.getWatch();
         // Save prior watchlist
         QStringList prior = w.getWatchlist();
@@ -2332,7 +2402,7 @@ QJsonValue ClassMcpTools::hndSampleWindow(const QJsonObject &a, QString &err)
                 merged.append(key);
         }
         // The M/T label is derived from the state latches rather than recorded in halfCycle(): that
-        // loop already pays a name lookup per watched net per half-cycle, and only a caller asking
+        // loop already pays a read per watched net per half-cycle, and only a caller asking
         // for a window needs the label. The latches join the watchlist for the duration; they reach
         // the reply only when the caller listed them itself, since the sample loop walks `keys`.
         static const char *kLatchNets[] = { "m1", "m2", "m3", "m4", "m5", "m6",
@@ -2367,15 +2437,24 @@ QJsonValue ClassMcpTools::hndSampleWindow(const QJsonObject &a, QString &err)
         // the short case work rather than sitting out the whole timeout.
         QEventLoop loop;
         QTimer timeoutTimer;
+        bool timedOut = false;
         timeoutTimer.setSingleShot(true);
         QObject::connect(&::controller, &ClassController::onRunStopped, &loop, &QEventLoop::quit);
-        QObject::connect(&timeoutTimer, &QTimer::timeout, &loop, &QEventLoop::quit);
+        QObject::connect(&timeoutTimer, &QTimer::timeout, &loop, [&loop, &timedOut]() {
+            timedOut = true;
+            loop.quit();
+        });
         timeoutTimer.start(30000);
 
         ::controller.doRunsim(uint(halfcycles));
         if (::controller.isSimRunning())
             loop.exec();
         timeoutTimer.stop();
+
+        // Whatever ended the wait, the sim thread must be gone before the samples are read and the prior
+        // watchlist is restored: after a timeout it would otherwise keep running, writing into watches
+        // that updateWatchlist() is about to free.
+        ::controller.stopSim();
 
         uint hcEnd = ::controller.getSimZ80().getCurrentHCycle();
         uint ringStart = w.gethstart();
@@ -2391,6 +2470,7 @@ QJsonValue ClassMcpTools::hndSampleWindow(const QJsonObject &a, QString &err)
             watch *wp = w.find(name);
             if (!wp)
             {
+                w.updateWatchlist(prior); // Do not leave the capture's scratch watchlist behind
                 err = QString("Net \"%1\" resolved but could not be watched.").arg(name);
                 return QJsonValue{};
             }
@@ -2438,6 +2518,9 @@ QJsonValue ClassMcpTools::hndSampleWindow(const QJsonObject &a, QString &err)
         r["hc"]       = hcArr;
         r["mt"]       = mtArr;
         r["samples"]  = samples;
+        // A capture cut short by the wall-clock limit says so, rather than passing for the window asked for
+        r["hc_requested"] = halfcycles;
+        r["timed_out"]    = timedOut;
         return structuredResult(r);
     });
 }
@@ -2476,7 +2559,8 @@ QJsonValue ClassMcpTools::hndRenameNet(const QJsonObject &a, QString &)
         if (oldName.isEmpty()) return errorResult("That net has no name yet. Assign one with z80_eval_js setNetName().");
         net_t taken = ::controller.getNetlist().get(name);
         if ((taken != 0) && (taken != id)) return errorResult(QString("The name is already on net %1. Pick another name or rename that net first.").arg(int(taken)));
-        ::controller.renameNet(name, id);
+        if (::controller.isSimRunning()) return errorResult(kNameWhileRunning);
+        if (!::controller.renameNet(name, id)) return errorResult("The netlist refused the rename; see the application log.");
         QJsonObject r;
         r["id"] = int(id);
         r["old_name"] = oldName;
@@ -2493,7 +2577,8 @@ QJsonValue ClassMcpTools::hndDeleteNetName(const QJsonObject &a, QString &)
         if (id == 0) return errorResult(neterr);
         QString oldName = ::controller.getNetlist().get(id);
         if (oldName.isEmpty()) return errorResult("That net has no name to delete.");
-        ::controller.deleteNetName(id);
+        if (::controller.isSimRunning()) return errorResult(kNameWhileRunning);
+        if (!::controller.deleteNetName(id)) return errorResult("The netlist refused to delete the name; see the application log.");
         QJsonObject r;
         r["id"] = int(id);
         r["deleted_name"] = oldName;

@@ -163,6 +163,19 @@ void ClassTrickbox::onTick(uint ticks)
         return ::controller.getSimZ80().doRunsim(0);
     }
 
+    // Check for a break on arriving at a PC address. Reading PC is relatively expensive, so only while armed.
+    const int bppc = m_bppc.loadRelaxed();
+    if (bppc >= 0)
+    {
+        const int pc = ::controller.getSimZ80().getPC();
+        const int lastPc = m_bppcLast.fetchAndStoreRelaxed(pc);
+        if ((pc == bppc) && (lastPc != bppc))
+        {
+            qInfo() << "Trickbox: Break on PC" << Qt::hex << pc;
+            return ::controller.getSimZ80().doRunsim(0);
+        }
+    }
+
     if (!m_trickWriteEven)
         return;
 
@@ -221,6 +234,18 @@ void ClassTrickbox::breakWhen(quint16 net, quint8 value)
     }
     else
         qWarning() << "Invalid value. Permitted values are 0 or 1";
+}
+
+/*
+ * Stops running when PC arrives at the given address; a negative address disarms the break. The break fires
+ * on the tick PC changes to the address, not on every tick it stays there, and arming takes the current PC as
+ * the starting point, so a run resumed from the address it stopped at moves on instead of stopping at once.
+ */
+void ClassTrickbox::breakAtPC(int pc)
+{
+    m_bppcLast = (pc >= 0) ? int(::controller.getSimZ80().getPC()) : -1;
+    m_bppc = (pc >= 0) ? (pc & 0xFFFF) : -1;
+    emit refresh();
 }
 
 /*

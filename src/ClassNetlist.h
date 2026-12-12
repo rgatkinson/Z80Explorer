@@ -96,7 +96,7 @@ public:
     void clearBuses() { m_buses.clear(); }      // Clear all buses, used only by the DialogEditBuses
 
     // Do not call these functions directly; call the ::controller functional counterparts
-    void eventNetName(Netop op, const QString name, const net_t);
+    bool eventNetName(Netop op, const QString name, const net_t); // Returns true if the name tables changed
     void dumpNetlist();                         // Dumps netlist data
 
     const QString netInfo(net_t net);           // Returns basic net information as string
