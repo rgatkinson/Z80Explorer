@@ -46,6 +46,8 @@ public:
     uint runWait(uint ticks);               // Runs the given number of half-cycles on the calling thread; returns the half-cycle count
     void stopAndWait();                     // Stops the run and waits for the sim thread to exit (GUI thread only)
     bool setPin(uint index, pin_t p);       // Sets an input pin to a value
+    void driveDB(int db);                   // Drives the data pins from outside to db (0-255), or lets go of them (-1)
+    void setDataPinsHiZ(bool on);           // Data pins read as floating unless the chip drives them
     bool isRunning() { return m_runcount; }
     uint16_t getPC();
     uint getCurrentHCycle() { return m_hcycletotal; }
@@ -88,6 +90,7 @@ private:
     void setDB(uint8_t db);
     void set(bool on, const QString &name);
     __forceinline void set(bool on, net_t n);  // Fast version using cached net_t
+    void release(net_t n);                     // Undoes set(): back to the net's own pull-up, or floating
 
     //==================== AVX2 OPTIMIZED SIMULATOR ====================
 

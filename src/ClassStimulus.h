@@ -7,8 +7,9 @@
 #include <QVector>
 
 /*
- * Input pin stimulus: a schedule of changes to the Z80's input pins (/INT, /NMI, /BUSRQ, /WAIT, /RESET) by half-cycle,
- * loaded from a text file, so that a run's inputs can be given in advance and reproduced exactly.
+ * Input pin stimulus: a schedule of changes to the Z80's input pins (/INT, /NMI, /BUSRQ, /WAIT, /RESET), and to what
+ * drives the data pins from outside, by half-cycle, loaded from a text file, so that a run's inputs can be given in
+ * advance and reproduced exactly.
  *
  * Half-cycles are counted from the chip reset, as getCurrentHCycle() counts them (32-bit), and the schedule replays
  * from its start at every reset. An event at half-cycle N changes its pin in onTick(N): after the clock edge of
@@ -26,11 +27,12 @@ public:
     const QString &fileName() const { return m_fileName; } // The file the schedule came from; empty if none
 
 private:
+    static const uint DataPins = 5;     // Event::pin for the data pins, after the five setPin() takes
     struct Event
     {
         uint hcycle;                    // Half-cycle, counted from the chip reset, in whose onTick() the pin changes
-        uint pin;                       // Pin index as ClassSimZ80::setPin() takes it: int, nmi, busrq, wait, reset
-        pin_t level;                    // 0 or 1
+        uint pin;                       // Pin index as ClassSimZ80::setPin() takes it: int, nmi, busrq, wait, reset; or DataPins
+        int level;                      // 0 or 1; for DataPins, the byte to drive (0-255), or -1 to drive none
     };
     QVector<Event> m_events;            // In half-cycle order; events of the same half-cycle in file order
     int m_next {0};                     // Index of the next event to apply

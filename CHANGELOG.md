@@ -25,6 +25,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 - A save that fails on the way out now interrupts the exit instead of losing the session silently
 - `runWait(n)` in JavaScript runs n half-cycles and returns when they have run (or the trickbox stopped the run), so that reads which follow see the end of the run. `run(n)` still starts a run and returns at once.
 - Input pin stimulus from a file: `loadStimulus(file)` schedules changes to /INT, /NMI, /BUSRQ, /WAIT and /RESET by half-cycle (32-bit), replayed from every reset, acting when the trickbox's own triggers do
+- The stimulus can also drive the data pins from outside (`<half-cycle> db 3e`) and stop driving them (`<half-cycle> db z`)
+- `setDataPinsHiZ(true)` in JavaScript makes the data pins read as floating whenever the chip does not drive them, so that reads and traces show when it does
 - Traces: `traceStart(file, names, comment)` records any nets and buses into a VCD file at every half-cycle until `traceStop()`, with no length limit, in a fixed form that can be compared as text and viewed in GTKWave or Surfer
 - `coldReset()` in JavaScript returns every net and transistor to the state the application starts with, then runs the reset sequence. A plain reset leaves F and the register-select flip-flops as they were, so a capture could depend on what ran before it; after a cold reset it cannot, and many captures can run in one session.
 - Batch mode: `Z80Explorer --batch script.js` runs a script with no window and exits, with the script's `print()` output on stdout, warnings and errors on stderr, and exit code 1 if the script throws. It loads no die images, starts no servers, does not run `init.js`, samples no watchlist, and saves no user data, so it starts in well under a second.
@@ -57,6 +59,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 - `z80_net_read` declared its entries as objects while the handler wanted names or numbers, and the no-argument tools declared a schema that accepted anything.
 - Black-square holes and per-segment stroke seams in net rendering
 - QWidget warning on clean exit; the servers now stop while qApp is still alive
+- A data bit that no read had yet driven high could not be driven low: setting a net to 0 did nothing unless it was already pulled high. After the chip wrote a 1 there, a later read of a 0 in that bit fetched a 1 instead. test_every_op fetched 33h (INC SP) at 0018h where memory holds 13h (INC DE). Setting a net now pulls it whichever way it was pulled before.
 
 ### Removed
 - Qt IFW-based installer

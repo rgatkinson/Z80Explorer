@@ -31,6 +31,7 @@ public:
     // Stimulus and traces, for reproducible captures (docs/driving_the_simulator.md)
     Q_INVOKABLE void loadStimulus(const QString &fileName);      // Input pin changes by half-cycle, replayed from each reset
     Q_INVOKABLE void clearStimulus();                            // No stimulus
+    Q_INVOKABLE void setDataPinsHiZ(bool on);                    // Data pins read as floating unless the chip drives them
     Q_INVOKABLE void traceStart(const QString &fileName, const QStringList &names, const QString &comment = {}); // VCD trace
     Q_INVOKABLE void traceStop();                                // Ends the trace and closes its file
     Q_INVOKABLE void t(uint n);

@@ -24,6 +24,8 @@ public:
     uint runWait(uint ticks);           // Runs the given number of half-cycles on the calling thread; returns the half-cycle count
     void stopAndWait();                 // Stops the run and waits for the sim thread to exit (GUI thread only)
     bool setPin(uint index, pin_t p);   // Sets an input pin to a value
+    void driveDB(int db);               // Drives the data pins from outside to db (0-255), or lets go of them (-1)
+    void setDataPinsHiZ(bool on);       // Data pins read as floating unless the chip drives them
     bool isRunning() { return m_runcount; }; // Returns true if the simulation is currently running
     uint16_t getPC()                    // Returns the current value of the PC register
         { return (readByte("reg_pch") << 8) | readByte("reg_pcl"); }
@@ -46,6 +48,7 @@ private:
 
     void setDB(uint8_t db);             // Sets data bus to a value
     void set(bool on, QString name);    // Sets a named input net to pullup or pulldown status
+    void release(QString name);         // Undoes set(): back to the net's own pull-up, or floating
 
     //----------------------- Simulator ------------------------
     void halfCycle();

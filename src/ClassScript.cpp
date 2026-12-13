@@ -28,6 +28,7 @@ void ClassScript::init(QJSEngine *sc)
     m_engine->globalObject().setProperty("coldReset", ext.property("coldReset"));
     m_engine->globalObject().setProperty("loadStimulus", ext.property("loadStimulus"));
     m_engine->globalObject().setProperty("clearStimulus", ext.property("clearStimulus"));
+    m_engine->globalObject().setProperty("setDataPinsHiZ", ext.property("setDataPinsHiZ"));
     m_engine->globalObject().setProperty("traceStart", ext.property("traceStart"));
     m_engine->globalObject().setProperty("traceStop", ext.property("traceStop"));
     m_engine->globalObject().setProperty("t", ext.property("t"));
@@ -149,6 +150,17 @@ void ClassScript::clearStimulus()
     if (::controller.isSimRunning())
         return m_engine->throwError(QString("clearStimulus: stop the simulation first"));
     ::controller.getStimulus().clear();
+}
+
+/*
+ * With on, the data pins read as floating whenever the chip does not drive them, so that reads and traces show when
+ * it does; off (the default), they read as their level. Throws a script error if the simulation is running.
+ */
+void ClassScript::setDataPinsHiZ(bool on)
+{
+    if (::controller.isSimRunning())
+        return m_engine->throwError(QString("setDataPinsHiZ: stop the simulation first"));
+    ::controller.getSimZ80().setDataPinsHiZ(on);
 }
 
 /*

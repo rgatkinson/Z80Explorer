@@ -916,10 +916,12 @@ void ClassSimZ80_AVX2::allNets()
 // DATA BUS AND PIN OPERATIONS
 //=============================================================================
 
-__forceinline void ClassSimZ80_AVX2::set(bool on, const QString &name)
+// Fast version using pre-cached net_t - avoids QString hash lookup
+__forceinline void ClassSimZ80_AVX2::set(bool on, net_t n)
 {
-    net_t n = get(name);
-    if (m_netlist[n].isHigh == on)
+    // Both flags are checked: a net that is pulled neither way (never set, or let go by release()) must still be
+    // pulled low by set(0)
+    if ((m_netlist[n].isHigh == on) && (m_netlist[n].isLow == !on))
         return;
     m_netlist[n].isHigh = on;
     m_netlist[n].isLow = !on;
@@ -929,13 +931,21 @@ __forceinline void ClassSimZ80_AVX2::set(bool on, const QString &name)
     recalcNetlist();
 }
 
-// Fast version using pre-cached net_t - avoids QString hash lookup
-__forceinline void ClassSimZ80_AVX2::set(bool on, net_t n)
+__forceinline void ClassSimZ80_AVX2::set(bool on, const QString &name)
 {
-    if (m_netlist[n].isHigh == on)
+    set(on, get(name));
+}
+
+/*
+ * Stops pulling a net that set() pulled: it goes back to its own pull-up, if it has one, or else floats and keeps
+ * its charge, as a pin no device drives
+ */
+void ClassSimZ80_AVX2::release(net_t n)
+{
+    if ((m_netlist[n].isHigh == m_netlist[n].hasPullup) && !m_netlist[n].isLow)
         return;
-    m_netlist[n].isHigh = on;
-    m_netlist[n].isLow = !on;
+    m_netlist[n].isHigh = m_netlist[n].hasPullup;
+    m_netlist[n].isLow = false;
 
     m_list[0] = n;
     m_listIndex = 1;
@@ -947,6 +957,30 @@ void ClassSimZ80_AVX2::setDB(uint8_t db)
     // Use cached net_t array instead of QString lookups
     for (int i = 0; i < 8; i++)
         set(db & (1 << i), n_db[i]);
+}
+
+/*
+ * Drives the data pins from outside the chip, as a device on the bus would: to db (0-255), or, given -1, not at all.
+ * The trickbox's reads drive them too; whichever drove them last holds them. Where the chip drives a pin at the same
+ * time, the chip wins: the simulation has no contention.
+ */
+void ClassSimZ80_AVX2::driveDB(int db)
+{
+    if (db >= 0)
+        setDB(uint8_t(db));
+    else
+        for (int i = 0; i < 8; i++)
+            release(n_db[i]);
+}
+
+/*
+ * With on, the data pins read as floating (2) whenever the chip's own output drivers are off, whatever drives them
+ * from outside, so that a trace shows when the chip drives the data bus. Off, they read as their level.
+ */
+void ClassSimZ80_AVX2::setDataPinsHiZ(bool on)
+{
+    for (int i = 0; i < 8; i++)
+        m_netlist[n_db[i]].floats = on;
 }
 
 void ClassSimZ80_AVX2::handleMemRead(uint16_t ab)

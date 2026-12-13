@@ -8,8 +8,9 @@
 /*
  * Loads a schedule from a text file, replacing the current one. Each line is "<half-cycle> <pin> <level>": the
  * half-cycle a decimal number, the pin one of int, nmi, busrq, wait, reset (case-insensitive; a leading underscore is
- * allowed), the level 0 or 1. Blank lines and text after a '#' are ignored. Returns false, with the reason in error,
- * if the file cannot be read or a line is not valid; the schedule is then left empty.
+ * allowed), the level 0 or 1. Or the pin is db, and the level a byte in hexadecimal to drive onto the data pins, or z
+ * to drive none. Blank lines and text after a '#' are ignored. Returns false, with the reason in error, if the file
+ * cannot be read or a line is not valid; the schedule is then left empty.
  */
 bool ClassStimulus::load(const QString &fileName, QString &error)
 {
@@ -39,14 +40,32 @@ bool ClassStimulus::load(const QString &fileName, QString &error)
         QString pin = fields.value(1).toLower();
         if (pin.startsWith('_'))
             pin.remove(0, 1);
-        const int index = pins.indexOf(pin);
-        const uint level = fields.value(2).toUInt(&okLevel);
-        if ((fields.count() != 3) || !okCycle || (index < 0) || !okLevel || (level > 1))
+        const QString value = fields.value(2).toLower();
+        int index = pins.indexOf(pin);
+        int level = -1;
+        if (index >= 0)
         {
-            error = QString("%1:%2: expected \"<half-cycle> <int|nmi|busrq|wait|reset> <0|1>\"").arg(fileName).arg(lineNumber);
+            level = int(value.toUInt(&okLevel));
+            okLevel = okLevel && (level <= 1);
+        }
+        else if (pin == "db")
+        {
+            index = DataPins;
+            if (value == "z")
+                okLevel = true;
+            else
+            {
+                level = int(value.toUInt(&okLevel, 16));
+                okLevel = okLevel && (level <= 0xFF);
+            }
+        }
+        if ((fields.count() != 3) || !okCycle || (index < 0) || !okLevel)
+        {
+            error = QString("%1:%2: expected \"<half-cycle> <int|nmi|busrq|wait|reset> <0|1>\" or \"<half-cycle> db <hex byte|z>\"")
+                        .arg(fileName).arg(lineNumber);
             return false;
         }
-        events.append({ hcycle, uint(index), pin_t(level) });
+        events.append({ hcycle, uint(index), level });
     }
 
     // Stable, so that events of the same half-cycle are applied in the order the file gives them
@@ -73,6 +92,9 @@ void ClassStimulus::onTick(uint hcycle)
     while ((m_next < m_events.count()) && (m_events[m_next].hcycle == hcycle))
     {
         const Event &e = m_events[m_next++];
-        ::controller.getSimZ80().setPin(e.pin, e.level);
+        if (e.pin == DataPins)
+            ::controller.getSimZ80().driveDB(e.level);
+        else
+            ::controller.getSimZ80().setPin(e.pin, pin_t(e.level));
     }
 }
