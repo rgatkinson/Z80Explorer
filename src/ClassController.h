@@ -29,7 +29,9 @@ class ClassController : public QObject
     Q_OBJECT
 public:
     explicit ClassController() {};
-    bool init(QJSEngine *);                     // Initialize controller classes and variables
+    // Initialize controller classes and variables. Batch mode (main.cpp, --batch) loads only what the simulation
+    // needs: no die images, no servers and no init.js.
+    bool init(QJSEngine *, bool batch = false);
     void stopServers();                         // Tear down long-running background servers (MCP, SOCKET)
     void applyServerSettings();                 // Runtime reconciliation of server enable/port
 
@@ -145,6 +147,7 @@ public: // API
 public slots:
     uint doReset();                         // Runs the chip reset sequence, returns the number of clocks thet reset took
     void doRunsim(uint ticks);              // Runs the simulation for the given number of clocks
+    uint doRunsimWait(uint ticks);          // Runs the given number of half-cycles and returns when done (GUI thread only)
     void stopSim();                         // Stops the simulation and waits for the sim thread to exit (GUI thread only)
 
 signals:

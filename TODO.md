@@ -40,7 +40,6 @@ Dropping a JSON onto the die view (`WidgetImageView::dropEvent`) makes that file
 
 ## 2. Script API defects found during the audit (P1)
 
-- **`run(n)` returns at once.** `ClassScript::run` calls `doRunsim`, which starts the worker thread, so `run(50)` followed by a read sees about 5 half-cycles. Scripts had to loop over `run(1)`. Add a blocking form (`runWait(n)`, or `run(n, true)`) that returns once the count is reached, and state in the description that `run` is asynchronous.
 - **Pin timing does not take effect while stepping.** `set("_int",0)` and `setAt("_int",40,0)` left `_int` high while stepping with `run(1)`; the MCP `z80_pin_set_at` with `z80_run` works. Investigate.
 - **The trickbox INT trigger from Z80 code did not arm.** Writes to D00Ah / D00Ch (`tb_int_pc`, `tb_int_hold`) left `readState()` at `int at: 0`. Investigate.
 - **16-bit half-cycle arguments.** `stopAt`, `setAt` and `setAtPC` take `quint16` because the trickbox block is Z80-addressable. From a script or MCP call, a half-cycle above 65535 is truncated. Check the comparison against `curCycle` and either take 32-bit values in the host API or reject out-of-range ones.

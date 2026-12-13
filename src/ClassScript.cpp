@@ -22,6 +22,7 @@ void ClassScript::init(QJSEngine *sc)
     // Export these functions to the root of the global JS namespace
     m_engine->globalObject().setProperty("load", ext.property("load"));
     m_engine->globalObject().setProperty("run", ext.property("run"));
+    m_engine->globalObject().setProperty("runWait", ext.property("runWait"));
     m_engine->globalObject().setProperty("stop", ext.property("stop"));
     m_engine->globalObject().setProperty("reset", ext.property("reset"));
     m_engine->globalObject().setProperty("t", ext.property("t"));
@@ -93,6 +94,16 @@ void ClassScript::exec(QString cmd, bool echo)
 void ClassScript::run(uint hcycles)
 {
     ::controller.doRunsim(hcycles ? hcycles : INT_MAX);
+}
+
+/*
+ * Runs the given number of half-cycles and returns when they have run, or when the trickbox stopped the run,
+ * so that reads which follow see the state at the end of the run. Returns the half-cycle count since the reset.
+ * Unlike run(), it blocks the application while it runs, so a count of 0 runs nothing rather than forever.
+ */
+uint ClassScript::runWait(uint hcycles)
+{
+    return ::controller.doRunsimWait(hcycles);
 }
 
 void ClassScript::stop()

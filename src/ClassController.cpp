@@ -8,7 +8,7 @@
 #include <QSettings>
 #include <QStringBuilder>
 
-bool ClassController::init(QJSEngine *sc)
+bool ClassController::init(QJSEngine *sc, bool batch)
 {
     qInfo() << "App init...";
 
@@ -95,8 +95,9 @@ bool ClassController::init(QJSEngine *sc)
     if (colorsFile.isEmpty() || !QFile::exists(colorsFile))
         colorsFile = resDir + "/user/colors.json";
 
-    // Initialize all global classes using the given path to resource
-    if (!m_simz80.loadResources(resDir) || !m_colors.load(colorsFile) || !m_chip.loadChipResources(resDir) || !m_simz80.initChip())
+    // Initialize all global classes using the given path to resource. The die images and the maps built from them
+    // serve only the views and the MCP render tools, so batch mode does without them (and their memory and time).
+    if (!m_simz80.loadResources(resDir) || !m_colors.load(colorsFile) || (!batch && !m_chip.loadChipResources(resDir)) || !m_simz80.initChip())
     {
         qCritical() << "Unable to load chip resources from" << resDir;
         return false;
@@ -112,7 +113,10 @@ bool ClassController::init(QJSEngine *sc)
     qInfo() << "AVX2 optimized simulator initialized successfully";
 #endif
 
-    m_watch.load(resDir + "/user/watchlist.json");
+    // Every watched net is sampled at every half-cycle, which slows the simulation down; the watchlist serves the
+    // waveform views, so batch mode runs with it empty
+    if (!batch)
+        m_watch.load(resDir + "/user/watchlist.json");
     connect(this, &ClassController::eventNetName, &m_watch, &ClassWatch::onNetName);
 
     m_annotate.load(resDir + "/user/annotations.json");
@@ -195,6 +199,11 @@ bool ClassController::init(QJSEngine *sc)
         reply.append("OK\n");
         sock->write(reply);
     });
+
+    // A batch run is driven by its own script alone: it starts no servers, which could collide with the ports of
+    // an interactive instance, and does not run init.js, which would load a program of its own choosing
+    if (batch)
+        return true;
 
     // Both background servers are runtime-configurable through Edit > Settings...
     // The defaults below come from AppTypes.h; QSettings overrides win once the user has made a choice.
@@ -341,6 +350,19 @@ void ClassController::doRunsim(uint ticks)
         qInfo() << "Simulation run for" << ticks << "half-clocks";
     else
         qInfo() << "Simulation stopped";
+}
+
+/*
+ * Runs the simulation for the given number of half-cycles on the calling thread and returns when they have run,
+ * or when the run was stopped. Returns the total half-cycle count since the chip reset.
+ */
+uint ClassController::doRunsimWait(uint ticks)
+{
+#if USE_AVX2_SIM
+    return m_simz80avx2.runWait(ticks);
+#else
+    return m_simz80.runWait(ticks);
+#endif
 }
 
 /*

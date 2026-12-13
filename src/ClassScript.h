@@ -22,7 +22,8 @@ public slots:
 
 public:
     Q_INVOKABLE void load(QString fileName = {});
-    Q_INVOKABLE void run(uint hcycles);
+    Q_INVOKABLE void run(uint hcycles);                          // Starts a run and returns at once (0 runs until stopped)
+    Q_INVOKABLE uint runWait(uint hcycles);                      // Runs and returns when done; returns the half-cycle count
     Q_INVOKABLE void stop();
     Q_INVOKABLE void reset();
     Q_INVOKABLE void t(uint n);

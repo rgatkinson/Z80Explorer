@@ -138,6 +138,27 @@ void ClassSimZ80::doRunsim(uint ticks)
 }
 
 /*
+ * Runs the given number of half-cycles on the calling thread and returns once they have run, or once the run was
+ * stopped (the trickbox stops it with doRunsim(0), as it stops a threaded run). Returns the total half-cycle count.
+ * A run started by doRunsim() is stopped first. GUI thread only.
+ */
+uint ClassSimZ80::runWait(uint ticks)
+{
+    stopAndWait();
+    if (!ticks)
+        return m_hcycletotal;
+
+    emit ::controller.onRunStarting(ticks);
+    m_runcount = ticks;
+    m_hcyclecnt = 0;
+    while (m_runcount.fetchAndAddOrdered(-1) > 0)
+        halfCycle();
+    m_runcount = 0;
+    emit ::controller.onRunStopped(m_hcycletotal);
+    return m_hcycletotal;
+}
+
+/*
  * Stops the simulation and returns only once the sim thread has left halfCycle(), so the caller may then
  * change state the sim thread reads. Must not be called from the sim thread itself, which would wait for
  * itself; the trickbox stops a run from there with doRunsim(0).
