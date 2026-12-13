@@ -411,7 +411,9 @@ inline bool ClassSimZ80::getNetValue()
         Net &net = m_netlist[m_group[0]];
         if (Q_UNLIKELY(net.isHigh)) return true;
         if (Q_UNLIKELY(net.isLow)) return false;
-        return net.state;
+        // Must give what the general case below gives: a net with no gates is never the strongest, so it is low.
+        // Returning its own state here would make this simulator differ from the AVX2 one and from the original code.
+        return net.gates.count() ? net.state : false;
     }
 
     // General case: single pass — pullups/pulldowns get immediate exit (rare);

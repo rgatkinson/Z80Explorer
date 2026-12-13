@@ -60,6 +60,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 - Black-square holes and per-segment stroke seams in net rendering
 - QWidget warning on clean exit; the servers now stop while qApp is still alive
 - A data bit that no read had yet driven high could not be driven low: setting a net to 0 did nothing unless it was already pulled high. After the chip wrote a 1 there, a later read of a 0 in that bit fetched a 1 instead. test_every_op fetched 33h (INC SP) at 0018h where memory holds 13h (INC DE). Setting a net now pulls it whichever way it was pulled before.
+- The original (non-AVX2) simulator gave an undriven net with no gates its previous state, where the AVX2 simulator and the original algorithm make it low. Such a net switches nothing, so no pin was affected, but reads of these nets (`dbus1`-`dbus7` among them) differed between the two simulators. They now agree.
 
 ### Removed
 - Qt IFW-based installer
