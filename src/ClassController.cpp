@@ -321,7 +321,8 @@ uint ClassController::doReset()
 }
 
 /*
- * Runs a cold reset: every net and transistor back to its power-up state, then the chip reset sequence, so that
+ * Runs a cold reset: every net and transistor back to its power-up state, the chip left to settle in reset (not
+ * sampled or counted), then the chip reset sequence, so that
  * what runs next does not depend on what ran before. Otherwise as doReset(). Returns the number of clocks it took.
  */
 uint ClassController::doColdReset()

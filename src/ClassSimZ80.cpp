@@ -178,20 +178,7 @@ uint ClassSimZ80::doReset()
     // A run in progress is stopped first: resetting under the sim thread would race it on the whole netlist
     stopAndWait();
 
-    // Initialize control pins
-    set(0, "_reset");
-    set(1, "clk");
-    set(1, "_busrq");
-    set(1, "_int");
-    set(1, "_nmi");
-    set(1, "_wait");
-#if USE_PERFORMANCE_SIM
-    allNets();
-    recalcNetlist();
-#else
-    QVector<net_t> list = allNets();
-    recalcNetlist(list);
-#endif
+    holdInReset();
 
     // Start the cycle count from the begining of a reset sequence
     m_hcycletotal = 0;
@@ -207,9 +194,9 @@ uint ClassSimZ80::doReset()
 
 /*
  * Cold reset: puts every net and transistor back in the state it has when the application starts (as the chip
- * resources leave it, then initChip()), and then runs the reset sequence. A reset alone leaves latches such as F and
- * the register-select flip-flops as they were, so what a run does would depend on what ran before it; after a cold
- * reset, it does not. Returns the total number of cycles the reset took.
+ * resources leave it, then initChip()), lets the chip settle in reset, and then runs the reset sequence. A reset alone
+ * leaves latches such as F and the register-select flip-flops as they were, so what a run does would depend on what
+ * ran before it; after a cold reset, it does not. Returns the total number of cycles the reset took.
  */
 uint ClassSimZ80::doColdReset()
 {
@@ -224,7 +211,38 @@ uint ClassSimZ80::doColdReset()
     }
     initChip(); // As at start-up: GND low, VCC high, every transistor off
 
+    // Let the chip settle in reset before the reset sequence begins. From the state above, the netlist takes the first
+    // half-cycles of a reset to settle: /MREQ, /IORQ, /RD and /WR float, /M1, /MREQ and /RD go low, and the address bus
+    // is driven. A real system holds /RESET low for far longer than a reset sequence after power-up, so the sequence
+    // should find the chip already settled in reset, as the Z80 CPU User Manual describes it (address and data bus
+    // floating, every control output inactive). Only the clock moves: no device answers the pins, nothing is watched,
+    // traced or stimulated, and no half-cycle is counted.
+    holdInReset();
+    for (int i = 0; i < 8; i++)
+        set(!readBit("clk"), "clk");
+
     return doReset();
+}
+
+/*
+ * Drives the input pins as a reset sequence starts them, /RESET low, and settles the whole netlist on them
+ */
+void ClassSimZ80::holdInReset()
+{
+    // Initialize control pins
+    set(0, "_reset");
+    set(1, "clk");
+    set(1, "_busrq");
+    set(1, "_int");
+    set(1, "_nmi");
+    set(1, "_wait");
+#if USE_PERFORMANCE_SIM
+    allNets();
+    recalcNetlist();
+#else
+    QVector<net_t> list = allNets();
+    recalcNetlist(list);
+#endif
 }
 
 /*

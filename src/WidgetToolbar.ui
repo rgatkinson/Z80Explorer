@@ -53,6 +53,9 @@
    </item>
    <item>
     <widget class="QPushButton" name="btReset">
+     <property name="toolTip">
+      <string>Reset the chip. Shift+click: cold reset, every net and transistor back to its power-up state first</string>
+     </property>
      <property name="text">
       <string>Reset</string>
      </property>
@@ -74,6 +77,9 @@
    </item>
    <item>
     <widget class="QPushButton" name="btRestart">
+     <property name="toolTip">
+      <string>Reset the chip, then run to the half-cycle given. Shift+click: with a cold reset</string>
+     </property>
      <property name="text">
       <string>Restart to:</string>
      </property>

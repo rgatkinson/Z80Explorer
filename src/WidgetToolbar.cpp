@@ -1,7 +1,19 @@
 #include "ClassController.h"
 #include "WidgetToolbar.h"
 #include "ui_WidgetToolbar.h"
+#include <QGuiApplication>
 #include <QStringBuilder>
+
+/*
+ * Resets the chip, warm or cold: a Shift+click on Reset or Restart resets cold, every net and transistor back to its
+ * power-up state first (ClassController::doColdReset()), so that what runs next does not depend on what ran before
+ */
+static uint resetChip()
+{
+    if (QGuiApplication::keyboardModifiers() & Qt::ShiftModifier)
+        return ::controller.doColdReset();
+    return ::controller.doReset();
+}
 
 WidgetToolbar::WidgetToolbar(QWidget *parent) :
     QWidget(parent),
@@ -17,7 +29,7 @@ WidgetToolbar::WidgetToolbar(QWidget *parent) :
     connect(ui->btStop, &QPushButton::clicked, &::controller, []() { ::controller.doRunsim(0); });
     //connect(ui->btStop, &QPushButton::clicked, &::controller.getScript(), &ClassScript::stop); // XXX Need to find a way to stop JavaScript engine
     connect(ui->btStep, &QPushButton::clicked, &::controller, [this]() { ::controller.doRunsim(ui->spinStep->value()); });
-    connect(ui->btReset, &QPushButton::clicked, &::controller, []() { ::controller.doReset(); });
+    connect(ui->btReset, &QPushButton::clicked, &::controller, []() { resetChip(); });
     connect(ui->btRestart, &QPushButton::clicked, this, &WidgetToolbar::doRestart);
 }
 
@@ -49,6 +61,6 @@ void WidgetToolbar::onRunStopped(uint hcycle)
 void WidgetToolbar::doRestart()
 {
     qInfo() << "Restarting simulation up to hclock " << ui->spinRestart->value();
-    uint hcycle = ::controller.doReset();
+    uint hcycle = resetChip();
     ::controller.doRunsim(ui->spinRestart->value() - hcycle);
 }

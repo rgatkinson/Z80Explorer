@@ -481,6 +481,27 @@ def t_reset(c):
     assert now["pc"] == 0, now
 
 
+def _ex_af(c):
+    return c.tool_json("z80_net_read", {"nets": ["ex_af"]})["results"][0]["value"]
+
+
+def t_reset_cold(c):
+    """A warm reset keeps the AF/AF' select flip-flop, as the chip's /RESET does; a cold one restores it.
+
+    Runs EX AF,AF' after a cold reset, then reads ex_af after a warm reset (still toggled) and after a
+    cold one (back to its value after the first cold reset).
+    """
+    r = c.tool_json("z80_reset", {"cold": True})
+    assert r.get("cold") is True, r
+    cold_value = _ex_af(c)
+    c.tool_json("z80_mem_write", {"addr": 0, "bytes": [0x08, 0x76]})   # EX AF,AF'; HALT
+    c.tool_json("z80_run", {"halfcycles": 40})
+    c.tool_json("z80_reset")
+    assert _ex_af(c) != cold_value, "a warm reset should leave ex_af as EX AF,AF' left it"
+    c.tool_json("z80_reset", {"cold": True})
+    assert _ex_af(c) == cold_value, "a cold reset should put ex_af back to its power-up value"
+
+
 def t_now(c):
     now = c.tool_json("z80_now")
     for k in ("hc", "pc", "mt", "clk", "running"):
@@ -737,6 +758,19 @@ def t_sample_window_unknown_net(c):
     assert "no_such_net_xyz" in text, f"the rejection should name the offending entry: {text}"
     # An out-of-range number is rejected the same way, rather than being watched as net 0.
     body = c.tool_raw("z80_sample_window", {"nets": [99999], "halfcycles": 4, "reset": True},
+                      timeout=60)
+    res = body.get("result", {})
+    assert res.get("isError") or ("error" in body), f"expected an error, got {body}"
+
+
+def t_sample_window_cold(c):
+    """A cold reset before the window: as many samples as asked for, and refused without a reset."""
+    n = 20
+    r = c.tool_json("z80_sample_window", {"nets": ["clk", "m1"], "halfcycles": n, "reset": True, "cold": True},
+                    timeout=60)
+    for name, col in r["samples"].items():
+        assert len(col) == n, f"{name}: got {len(col)} samples for halfcycles={n}"
+    body = c.tool_raw("z80_sample_window", {"nets": ["clk"], "halfcycles": 4, "reset": False, "cold": True},
                       timeout=60)
     res = body.get("result", {})
     assert res.get("isError") or ("error" in body), f"expected an error, got {body}"
@@ -1113,6 +1147,7 @@ def main():
 
     s.section("Tools: state and simulation")
     s.run("z80_reset", lambda: t_reset(c))
+    s.run("z80_reset cold restores what a warm reset keeps", lambda: t_reset_cold(c))
     s.run("z80_now", lambda: t_now(c))
     s.run("z80_net_read", lambda: t_net_read(c))
     s.run("z80_bus_read", lambda: t_bus_read(c))
@@ -1159,6 +1194,7 @@ def main():
     s.section("Tools: waveforms and sampling")
     s.run("z80_watchlist_add + z80_watchlist_get", lambda: t_watchlist_add_and_get(c))
     s.run("z80_sample_window exact count, no sentinel", lambda: t_sample_window_exact_count(c))
+    s.run("z80_sample_window cold reset", lambda: t_sample_window_cold(c))
     s.run("z80_sample_window numeric (unnamed) nets", lambda: t_sample_window_numeric_nets(c))
     s.run("z80_sample_window unknown net refused", lambda: t_sample_window_unknown_net(c))
     s.run("z80_sample_window hc + mt arrays", lambda: t_sample_window_hc_and_mt(c))

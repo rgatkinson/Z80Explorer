@@ -500,8 +500,14 @@ void ClassMcpTools::registerDefaults()
 
     registerTool({
         "z80_reset",
-        "Reset the Z80 chip. Clears the watch history and re-initialises the netlist.",
-        schemaNoArgs(),
+        "Reset the Z80 chip. Clears the watch history and re-initialises the netlist. A plain (warm) reset is the "
+        "chip's /RESET pin pulsed: like the real chip, it leaves F and the register-select flip-flops (ex_af, "
+        "reg_sel_exx, ex_dehl_combined) as they were. With cold, every net and transistor first goes back to its "
+        "power-up state and the chip settles in reset, as the script coldReset() does, so what follows does not "
+        "depend on what ran before.",
+        schemaObject({
+            {"cold", schemaBool("Power-up state first, then the reset (default false)")},
+        }, {}, true),
         [this](const QJsonObject &a, QString &err) { return hndReset(a, err); }
     });
 
@@ -855,6 +861,7 @@ void ClassMcpTools::registerDefaults()
             {"nets",       schemaArray(schemaNetRef(), "Net names, bus names or numeric ids to capture")},
             {"halfcycles", schemaInt("Number of half-cycles to run from reset")},
             {"reset",      schemaBool("Reset before running (default true)")},
+            {"cold",       schemaBool("Make that reset a cold one, as z80_reset's cold (default false); needs reset")},
         }, {"nets", "halfcycles"}),
         [this](const QJsonObject &a, QString &err) { return hndSampleWindow(a, err); }
     });
@@ -1136,11 +1143,12 @@ QJsonValue ClassMcpTools::hndLoadHex(const QJsonObject &a, QString &err)
     });
 }
 
-QJsonValue ClassMcpTools::hndReset(const QJsonObject &, QString &)
+QJsonValue ClassMcpTools::hndReset(const QJsonObject &a, QString &)
 {
+    const bool cold = boolArg(a, "cold", false);
     return ClassMcpThreading::callOnMain([&]() -> QJsonValue {
-        uint hc = ::controller.doReset();
-        QJsonObject r; r["ok"] = true; r["hc"] = qint64(hc);
+        uint hc = cold ? ::controller.doColdReset() : ::controller.doReset();
+        QJsonObject r; r["ok"] = true; r["hc"] = qint64(hc); r["cold"] = cold;
         return structuredResult(r);
     });
 }
@@ -2373,7 +2381,9 @@ QJsonValue ClassMcpTools::hndSampleWindow(const QJsonObject &a, QString &err)
     QJsonArray names = a.value("nets").toArray();
     const int halfcycles = intArg(a, "halfcycles", 0);
     const bool doReset   = boolArg(a, "reset", true);
+    const bool cold      = boolArg(a, "cold", false);
     if (names.isEmpty() || halfcycles <= 0) { err = "Missing 'nets' or 'halfcycles'"; return {}; }
+    if (cold && !doReset) { err = "'cold' needs 'reset'"; return {}; }
 
     return ClassMcpThreading::callOnMain([&]() -> QJsonValue {
         // Resolve every requested net before touching the watchlist, so a name that exists nowhere
@@ -2424,8 +2434,9 @@ QJsonValue ClassMcpTools::hndSampleWindow(const QJsonObject &a, QString &err)
         {
             // doReset() runs the reset sequence and returns how many half-cycles it burned. Those
             // half-cycles are sampled too, so the window has to start after them or the caller gets
-            // the reset propagation prepended to the run it asked for.
-            hcStart = ::controller.doReset();
+            // the reset propagation prepended to the run it asked for. A cold reset's settling before the
+            // sequence is neither sampled nor counted.
+            hcStart = cold ? ::controller.doColdReset() : ::controller.doReset();
         }
         else
         {

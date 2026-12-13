@@ -94,6 +94,7 @@ private:
 
     //==================== AVX2 OPTIMIZED SIMULATOR ====================
 
+    void holdInReset();     // Input pins as a reset starts them, /RESET low, and the netlist settled on them
     void halfCycle();
 
     // AVX2 optimized bitset operations

@@ -51,6 +51,7 @@ private:
     void release(QString name);         // Undoes set(): back to the net's own pull-up, or floating
 
     //----------------------- Simulator ------------------------
+    void holdInReset();                 // Input pins as a reset starts them, /RESET low, and the netlist settled on them
     void halfCycle();
     bool getNetValue();
     void setTransOn(struct Trans *t);

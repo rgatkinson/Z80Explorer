@@ -45,7 +45,6 @@ Dropping a JSON onto the die view (`WidgetImageView::dropEvent`) makes that file
 - **16-bit half-cycle arguments.** `stopAt`, `setAt` and `setAtPC` take `quint16` because the trickbox block is Z80-addressable. From a script or MCP call, a half-cycle above 65535 is truncated. Check the comparison against `curCycle` and either take 32-bit values in the host API or reject out-of-range ones.
 - **Naming calls return nothing.** `setNetName`, `renameNet` and `deleteNetName` return `void`; a refusal (for example `renameNet` on an unnamed net) goes only to the log, so from a script it looks like nothing happened. Return `{ok, error}`, or merge them into one `nameNet(net, name, comment)` that names, renames or clears.
 - **Two half-cycle numberings.** The JS tracer's `mon.getHCycle()` read before `run(1)` is the MCP canonical number plus one, so every report had to convert. Use one numbering everywhere, and name it in `z80_die_info`.
-- **Reset does not clear every latch.** F and the register-select flip-flops (`ex_af`, `reg_sel_exx`, `ex_dehl_combined`) survive `reset()`, so a capture depends on what ran before. Scripts now have `coldReset()`, which returns every net and transistor to its start-up state first; `z80_reset` still has no cold form.
 
 ## 3. Capture and analysis tools (from the agent proposals)
 
