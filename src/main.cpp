@@ -108,6 +108,19 @@ static int runBatch(QJSEngine &scriptEngine, const QString &scriptArg)
         fflush(stdout);
     });
 
+    // What the program writes to the trickbox's character port, which the Sim Monitor shows in the GUI, goes to
+    // stdout too. The trickbox drops LF; a CR becomes the line end.
+    QObject::connect(&::controller.getTrickbox(), QOverload<char>::of(&ClassTrickbox::echo), [](char c)
+    {
+        fputc((c == '\r') ? '\n' : c, stdout);
+        fflush(stdout);
+    });
+    QObject::connect(&::controller.getTrickbox(), QOverload<QString>::of(&ClassTrickbox::echo), [](QString s)
+    {
+        fputs(qPrintable(s), stdout);
+        fflush(stdout);
+    });
+
     const QJSValue result = scriptEngine.evaluate(program, scriptPath);
     ::controller.stopSim();
     ::controller.getTrace().stop(); // A script that ends, or throws, with a trace running still leaves it complete
