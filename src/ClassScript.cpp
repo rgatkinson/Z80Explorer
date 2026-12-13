@@ -123,7 +123,8 @@ void ClassScript::reset()
 }
 
 /*
- * Returns every net and transistor to its power-up state, then runs the reset sequence. Unlike reset(), it leaves
+ * Returns every net and transistor to its power-up state, lets the chip settle in reset (unobserved and uncounted
+ * clocks, ClassController::doColdReset()), then runs the reset sequence. Unlike reset(), it leaves
  * nothing over from earlier runs (F and the register-select flip-flops survive a reset), so a run that follows it
  * behaves as the first run after the application started.
  */
