@@ -30,6 +30,8 @@
     <ClCompile Include="src\ClassRenderer.cpp"><Filter>Source Files</Filter></ClCompile>
     <ClCompile Include="src\ClassScript.cpp"><Filter>Source Files</Filter></ClCompile>
     <ClCompile Include="src\ClassServer.cpp"><Filter>Source Files</Filter></ClCompile>
+    <ClCompile Include="src\ClassStimulus.cpp"><Filter>Source Files</Filter></ClCompile>
+    <ClCompile Include="src\ClassTrace.cpp"><Filter>Source Files</Filter></ClCompile>
     <ClCompile Include="src\ClassSimZ80_AVX2.cpp"><Filter>Source Files</Filter></ClCompile>
     <ClCompile Include="src\ClassSimZ80.cpp"><Filter>Source Files</Filter></ClCompile>
     <ClCompile Include="src\ClassTip.cpp"><Filter>Source Files</Filter></ClCompile>
@@ -78,6 +80,8 @@
     <ClInclude Include="src\ClassRenderer.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="src\ClassScript.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="src\ClassServer.h"><Filter>Header Files</Filter></ClInclude>
+    <ClInclude Include="src\ClassStimulus.h"><Filter>Header Files</Filter></ClInclude>
+    <ClInclude Include="src\ClassTrace.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="src\ClassSimZ80_AVX2.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="src\ClassSimZ80.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="src\ClassSingleton.h"><Filter>Header Files</Filter></ClInclude>

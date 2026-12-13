@@ -26,6 +26,10 @@ void ClassScript::init(QJSEngine *sc)
     m_engine->globalObject().setProperty("stop", ext.property("stop"));
     m_engine->globalObject().setProperty("reset", ext.property("reset"));
     m_engine->globalObject().setProperty("coldReset", ext.property("coldReset"));
+    m_engine->globalObject().setProperty("loadStimulus", ext.property("loadStimulus"));
+    m_engine->globalObject().setProperty("clearStimulus", ext.property("clearStimulus"));
+    m_engine->globalObject().setProperty("traceStart", ext.property("traceStart"));
+    m_engine->globalObject().setProperty("traceStop", ext.property("traceStop"));
     m_engine->globalObject().setProperty("t", ext.property("t"));
     m_engine->globalObject().setProperty("n", ext.property("n"));
     m_engine->globalObject().setProperty("eq", ext.property("eq"));
@@ -125,6 +129,47 @@ void ClassScript::reset()
 void ClassScript::coldReset()
 {
     ::controller.doColdReset();
+}
+
+/*
+ * Loads an input pin stimulus: pin changes scheduled by half-cycle, replayed from the start at every reset. Throws a
+ * script error if the file cannot be read or is not valid, or if the simulation is running (the sim thread applies it).
+ */
+void ClassScript::loadStimulus(const QString &fileName)
+{
+    if (::controller.isSimRunning())
+        return m_engine->throwError(QString("loadStimulus: stop the simulation first"));
+    QString error;
+    if (!::controller.getStimulus().load(fileName, error))
+        m_engine->throwError(error);
+}
+
+void ClassScript::clearStimulus()
+{
+    if (::controller.isSimRunning())
+        return m_engine->throwError(QString("clearStimulus: stop the simulation first"));
+    ::controller.getStimulus().clear();
+}
+
+/*
+ * Starts a VCD trace of the named nets and buses (names, or net numbers) into fileName, recording every half-cycle
+ * from the next one on. The comment, if given, goes into the file's header. Throws a script error if a name is
+ * unknown, the file cannot be written, or the simulation is running (the sim thread writes the trace).
+ */
+void ClassScript::traceStart(const QString &fileName, const QStringList &names, const QString &comment)
+{
+    if (::controller.isSimRunning())
+        return m_engine->throwError(QString("traceStart: stop the simulation first"));
+    QString error;
+    if (!::controller.getTrace().start(fileName, names, comment, error))
+        m_engine->throwError(error);
+}
+
+void ClassScript::traceStop()
+{
+    if (::controller.isSimRunning())
+        return m_engine->throwError(QString("traceStop: stop the simulation first"));
+    ::controller.getTrace().stop();
 }
 
 void ClassScript::t(uint n)

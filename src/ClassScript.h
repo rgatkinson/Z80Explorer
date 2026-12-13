@@ -27,6 +27,12 @@ public:
     Q_INVOKABLE void stop();
     Q_INVOKABLE void reset();
     Q_INVOKABLE void coldReset();                                // Power-up state, then reset: runs do not depend on earlier runs
+
+    // Stimulus and traces, for reproducible captures (docs/driving_the_simulator.md)
+    Q_INVOKABLE void loadStimulus(const QString &fileName);      // Input pin changes by half-cycle, replayed from each reset
+    Q_INVOKABLE void clearStimulus();                            // No stimulus
+    Q_INVOKABLE void traceStart(const QString &fileName, const QStringList &names, const QString &comment = {}); // VCD trace
+    Q_INVOKABLE void traceStop();                                // Ends the trace and closes its file
     Q_INVOKABLE void t(uint n);
     Q_INVOKABLE void n(QVariant net);
     Q_INVOKABLE void eq(QVariant n);

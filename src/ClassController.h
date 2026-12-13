@@ -12,7 +12,9 @@
 #if USE_AVX2_SIM
 #include "ClassSimZ80_AVX2.h"
 #endif
+#include "ClassStimulus.h"
 #include "ClassTip.h"
+#include "ClassTrace.h"
 #include "ClassTrickbox.h"
 #include "ClassWatch.h"
 #include <QVector>
@@ -78,6 +80,8 @@ public: // API
     inline ClassNetlist  &getNetlist()    { return m_simz80; }    // Returns a reference to the netlist class (always original for compatibility)
     inline ClassTip      &getTip()        { return m_tips; }      // Returns a reference to the tips class
     inline ClassTrickbox &getTrickbox()   { return m_trick; }     // Returns a reference to the Trickbox class
+    inline ClassStimulus &getStimulus()   { return m_stimulus; }  // Returns a reference to the input pin stimulus
+    inline ClassTrace    &getTrace()      { return m_trace; }     // Returns a reference to the trace writer
     inline ClassMcpTools *getMcpTools()   { return m_mcpTools; }  // Returns the MCP tool registry (nullptr if MCP disabled)
     inline ClassMcpServer*getMcpServer()  { return m_mcpServer; } // Returns the MCP server (nullptr if MCP disabled)
     // The save registry. User data can be written at any point in a session.
@@ -132,8 +136,9 @@ public: // API
     const QString formatBus(uint fmt, uint value, uint width, bool decorated = true); // Returns the formatted string for a bus type value
 
     // Simulator calls this on every half-clock cycle, controller will directly dispatch to modules that need it
+    // The trace comes last, so that it records the half-cycle as the trickbox and the stimulus leave it
     inline void onTick(uint ticks)          // Recieves the simulation half-cycle message and broadcast it to whomever needs it
-        { m_trick.onTick(ticks); }
+        { m_trick.onTick(ticks); m_stimulus.onTick(ticks); m_trace.onTick(ticks); }
     // Requests operations on net names; this class will dispatch those operations via eventNetName() signal.
     // Each returns false, changing nothing, if the netlist refused it or the simulation is running.
     bool setNetName(const QString name, const net_t); // Sets the name (alias) for a net
@@ -174,6 +179,8 @@ private:
     ClassWatch    m_watch;                  // Global watchlist
     ClassTip      m_tips;                   // Global tips
     ClassTrickbox m_trick;                  // Global trickbox supporting environment
+    ClassStimulus m_stimulus;               // Input pin changes scheduled by half-cycle
+    ClassTrace    m_trace;                  // Trace writer (VCD)
     ClassMcpTools  *m_mcpTools  {};         // MCP tool registry (lazily created on first MCP-server enable)
     ClassMcpServer *m_mcpServer {};         // MCP HTTP+JSON-RPC transport (lazily created; kept around once allocated)
     QVector<SaveItem> m_saveItems;          // Save registry, built in init()

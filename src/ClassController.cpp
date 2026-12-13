@@ -310,6 +310,7 @@ uint ClassController::doReset()
     stopSim();
     m_watch.clear(); // Clear watch signal history
     m_trick.reset(); // Reset the control counters etc.
+    m_stimulus.rewind(); // The stimulus schedule counts from the reset
 #if USE_AVX2_SIM
     uint hcycle = m_simz80avx2.doReset();
 #else
@@ -329,6 +330,7 @@ uint ClassController::doColdReset()
     stopSim();
     m_watch.clear();
     m_trick.reset();
+    m_stimulus.rewind();
 #if USE_AVX2_SIM
     uint hcycle = m_simz80avx2.doColdReset();
 #else

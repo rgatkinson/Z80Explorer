@@ -53,3 +53,47 @@ reset();                       // returns after the 8 half-cycles of the reset s
 runWait(100);                  // half-cycles 8 to 107
 print(readBits(["_m1", "_mreq", "_rd"]));
 ```
+
+## Stimulus and traces
+
+For captures that must be reproducible, and comparable with another simulator or an emulator, a script can schedule the input pins in advance and record a trace of any nets.
+
+### Half-cycles
+
+Both count half-cycles from the chip reset, as `mon.getHCycle()` does: the reset sequence is half-cycles 0 to 7, with /RESET low, and the clock starts high, so even half-cycles begin with a falling clock edge and odd ones with a rising edge. Counts are 32-bit.
+
+### Stimulus: `loadStimulus(file)`, `clearStimulus()`
+
+A stimulus is a text file of pin changes, one per line:
+
+```
+# <half-cycle> <pin> <level>
+100 busrq 0
+140 busrq 1
+```
+
+- The pin is `int`, `nmi`, `busrq`, `wait` or `reset` (any case; a leading `_` is allowed); the level is 0 or 1. Blank lines and anything after `#` are ignored.
+- An event at half-cycle N changes its pin at the end of half-cycle N, after that half-cycle's clock edge has settled, so the edge that begins half-cycle N+1 is the first to see it. This is when the trickbox's own triggers (`mon.setAt`) act: `100 busrq 0` and `140 busrq 1` do exactly what `mon.setAt("busrq", 100, 40)` does.
+- The schedule stays loaded until cleared or replaced, and replays from its start at every `reset()` and `coldReset()`. Events at half-cycles 0 to 7 are applied during the reset sequence; the sequence itself releases /RESET after half-cycle 7.
+- A file that cannot be read, or a line that is not valid, throws a script error naming the line. Neither call can be made while the simulation is running.
+
+### Trace: `traceStart(file, names, comment)`, `traceStop()`
+
+`traceStart` records the named nets and buses (`"_m1"`, `"AB"`, `"DB"`, or a net number such as `"1234"`) into a Value Change Dump (VCD) file at the end of every half-cycle, after the trickbox and the stimulus have acted, until `traceStop()`. Unlike the watchlist it keeps everything, so a trace can be as long as the run; VCD viewers such as GTKWave and Surfer show it. A batch run ends a trace left running when the script ends.
+
+```js
+mon.loadHex("C:/work/test.hex");
+loadStimulus("C:/work/test.stim");
+traceStart("C:/work/test.vcd", ["clk", "_m1", "_mreq", "_rd", "_wr", "AB", "DB"], "test.hex with test.stim");
+coldReset();                   // the trace records the reset sequence too
+runWait(2000);
+traceStop();
+```
+
+The file is written in one fixed form, so that two traces of the same nets can be compared as text:
+
+- The header holds the comment (if any) in `$comment`, `$version Z80Explorer <version>`, a `$comment` explaining the time unit, `$timescale 1ns`, then one `$var` per signal in the order given, in `$scope module z80`. There is no `$date`.
+- One time unit is one half-cycle (the `1ns` is nominal). The first half-cycle recorded is written in full in `$dumpvars`; after that, a `#<half-cycle>` line followed by the signals that changed, in the order given.
+- A net's value is `0`, `1`, or `z` when it floats. Only the nets that can float are reported floating: the address bus, `_mreq`, `_iorq`, `_rd`, `_wr`, and bit 0 of the internal buses `dbus`, `ubus` and `vbus`; the data pins hold the last byte the trickbox put on them. A bus is written in full, most significant bit first (`b0101...`), its bits from the bus definition, which lists them least significant first.
+- If the half-cycle count goes back (a reset after the trace has begun), the trace ends, with a warning, since VCD time cannot go back. Start the trace before the reset, as above.
+- A name that is neither a net, a bus nor a net number, or a file that cannot be written, throws a script error. Neither call can be made while the simulation is running.

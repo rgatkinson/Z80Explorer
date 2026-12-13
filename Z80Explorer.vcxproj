@@ -109,6 +109,8 @@
     <ClCompile Include="src\ClassRenderer.cpp" />
     <ClCompile Include="src\ClassScript.cpp" />
     <ClCompile Include="src\ClassServer.cpp" />
+    <ClCompile Include="src\ClassStimulus.cpp" />
+    <ClCompile Include="src\ClassTrace.cpp" />
     <ClCompile Include="src\ClassSimZ80_AVX2.cpp" />
     <ClCompile Include="src\ClassSimZ80.cpp" />
     <ClCompile Include="src\ClassTip.cpp" />
@@ -157,6 +159,8 @@
     <ClInclude Include="src\ClassRenderer.h" />
     <ClInclude Include="src\ClassScript.h" />
     <ClInclude Include="src\ClassServer.h" />
+    <ClInclude Include="src\ClassStimulus.h" />
+    <ClInclude Include="src\ClassTrace.h" />
     <ClInclude Include="src\ClassSimZ80_AVX2.h" />
     <ClInclude Include="src\ClassSimZ80.h" />
     <ClInclude Include="src\ClassSingleton.h" />

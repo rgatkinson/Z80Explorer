@@ -110,6 +110,7 @@ static int runBatch(QJSEngine &scriptEngine, const QString &scriptArg)
 
     const QJSValue result = scriptEngine.evaluate(program, scriptPath);
     ::controller.stopSim();
+    ::controller.getTrace().stop(); // A script that ends, or throws, with a trace running still leaves it complete
     if (result.isError())
     {
         fprintf(stderr, "%s:%d: %s\n", qPrintable(scriptPath), result.property("lineNumber").toInt(), qPrintable(result.toString()));
