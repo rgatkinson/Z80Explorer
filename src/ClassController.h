@@ -146,6 +146,7 @@ public: // API
 
 public slots:
     uint doReset();                         // Runs the chip reset sequence, returns the number of clocks thet reset took
+    uint doColdReset();                     // Returns the chip to its power-up state, then runs the reset sequence
     void doRunsim(uint ticks);              // Runs the simulation for the given number of clocks
     uint doRunsimWait(uint ticks);          // Runs the given number of half-cycles and returns when done (GUI thread only)
     void stopSim();                         // Stops the simulation and waits for the sim thread to exit (GUI thread only)

@@ -320,6 +320,25 @@ uint ClassController::doReset()
 }
 
 /*
+ * Runs a cold reset: every net and transistor back to its power-up state, then the chip reset sequence, so that
+ * what runs next does not depend on what ran before. Otherwise as doReset(). Returns the number of clocks it took.
+ */
+uint ClassController::doColdReset()
+{
+    qDebug() << "Chip cold reset";
+    stopSim();
+    m_watch.clear();
+    m_trick.reset();
+#if USE_AVX2_SIM
+    uint hcycle = m_simz80avx2.doColdReset();
+#else
+    uint hcycle = m_simz80.doColdReset();
+#endif
+    emit onRunStopped(hcycle);
+    return hcycle;
+}
+
+/*
  * Stops the simulation and waits until the sim thread has left halfCycle(). Unlike doRunsim(0), which only
  * asks the thread to stop, on return nothing is running, so the caller may change what the sim thread reads.
  * GUI thread only.

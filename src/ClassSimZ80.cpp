@@ -206,6 +206,28 @@ uint ClassSimZ80::doReset()
 }
 
 /*
+ * Cold reset: puts every net and transistor back in the state it has when the application starts (as the chip
+ * resources leave it, then initChip()), and then runs the reset sequence. A reset alone leaves latches such as F and
+ * the register-select flip-flops as they were, so what a run does would depend on what ran before it; after a cold
+ * reset, it does not. Returns the total number of cycles the reset took.
+ */
+uint ClassSimZ80::doColdReset()
+{
+    stopAndWait();
+
+    // As loadResources() leaves them: no net driven, only the pulled-up nets pulled high
+    for (Net &net : m_netlist)
+    {
+        net.state = false;
+        net.isHigh = net.hasPullup;
+        net.isLow = false;
+    }
+    initChip(); // As at start-up: GND low, VCC high, every transistor off
+
+    return doReset();
+}
+
+/*
  * Advance the simulation by one half-cycle of the clock
  */
 inline void ClassSimZ80::halfCycle()

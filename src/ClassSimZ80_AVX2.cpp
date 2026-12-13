@@ -613,6 +613,28 @@ uint ClassSimZ80_AVX2::doReset()
     return m_hcycletotal;
 }
 
+/*
+ * Cold reset: puts every net and transistor back in the state it has when the application starts (as the chip
+ * resources leave it, then initChip()), and then runs the reset sequence. A reset alone leaves latches such as F and
+ * the register-select flip-flops as they were, so what a run does would depend on what ran before it; after a cold
+ * reset, it does not. Returns the total number of cycles the reset took.
+ */
+uint ClassSimZ80_AVX2::doColdReset()
+{
+    stopAndWait();
+
+    // As the constructor and loadPullups() leave them: no net driven, only the pulled-up nets pulled high
+    for (NetAVX2 &net : m_netlist)
+    {
+        net.state = false;
+        net.isHigh = net.hasPullup;
+        net.isLow = false;
+    }
+    initChip(); // As at start-up: GND low, VCC high, every transistor off
+
+    return doReset();
+}
+
 //=============================================================================
 // CORE SIMULATION - AVX2 OPTIMIZED HOT PATH
 //=============================================================================

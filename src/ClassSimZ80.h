@@ -19,6 +19,7 @@ public:
     bool initChip();                    // One-time chip initialization
     void readState(z80state &z);        // Reads chip state into a state structure
     uint doReset();                     // Run chip reset sequence
+    uint doColdReset();                 // Return every net and transistor to its power-up state, then run the reset sequence
     void doRunsim(uint ticks);          // Run the simulation for the given number of clocks
     uint runWait(uint ticks);           // Runs the given number of half-cycles on the calling thread; returns the half-cycle count
     void stopAndWait();                 // Stops the run and waits for the sim thread to exit (GUI thread only)

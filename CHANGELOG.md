@@ -24,6 +24,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 - An item may refuse to write and say why, rather than destroy what is on disk: an empty waveform view keeps its saved configuration, and colors merged but not committed keep theirs across an exit. Results separate what was written from what was skipped and what failed.
 - A save that fails on the way out now interrupts the exit instead of losing the session silently
 - `runWait(n)` in JavaScript runs n half-cycles and returns when they have run (or the trickbox stopped the run), so that reads which follow see the end of the run. `run(n)` still starts a run and returns at once.
+- `coldReset()` in JavaScript returns every net and transistor to the state the application starts with, then runs the reset sequence. A plain reset leaves F and the register-select flip-flops as they were, so a capture could depend on what ran before it; after a cold reset it cannot, and many captures can run in one session.
 - Batch mode: `Z80Explorer --batch script.js` runs a script with no window and exits, with the script's `print()` output on stdout, warnings and errors on stderr, and exit code 1 if the script throws. It loads no die images, starts no servers, does not run `init.js`, samples no watchlist, and saves no user data, so it starts in well under a second.
 
 ### Changed

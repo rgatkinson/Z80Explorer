@@ -25,6 +25,7 @@ void ClassScript::init(QJSEngine *sc)
     m_engine->globalObject().setProperty("runWait", ext.property("runWait"));
     m_engine->globalObject().setProperty("stop", ext.property("stop"));
     m_engine->globalObject().setProperty("reset", ext.property("reset"));
+    m_engine->globalObject().setProperty("coldReset", ext.property("coldReset"));
     m_engine->globalObject().setProperty("t", ext.property("t"));
     m_engine->globalObject().setProperty("n", ext.property("n"));
     m_engine->globalObject().setProperty("eq", ext.property("eq"));
@@ -114,6 +115,16 @@ void ClassScript::stop()
 void ClassScript::reset()
 {
     ::controller.doReset();
+}
+
+/*
+ * Returns every net and transistor to its power-up state, then runs the reset sequence. Unlike reset(), it leaves
+ * nothing over from earlier runs (F and the register-select flip-flops survive a reset), so a run that follows it
+ * behaves as the first run after the application started.
+ */
+void ClassScript::coldReset()
+{
+    ::controller.doColdReset();
 }
 
 void ClassScript::t(uint n)
