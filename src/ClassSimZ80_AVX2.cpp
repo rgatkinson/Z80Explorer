@@ -1,5 +1,6 @@
 #include "ClassSimZ80_AVX2.h"
 #include "ClassController.h"
+#include "ClassNetlist.h"
 #include <QFile>
 #include <QStringBuilder>
 #include <QThread>
@@ -89,124 +90,156 @@ __forceinline void ClassSimZ80_AVX2::setBit(uint64_t* bitset, net_t n)
 // RESOURCE LOADING
 //=============================================================================
 
-bool ClassSimZ80_AVX2::loadResources(const QString dir)
+/*
+ * Builds this simulator's netlist from the one ClassNetlist loaded from the chip resources, rather than reading the
+ * resources a second time: the same net names, the same transistors and connections, the same pull-ups, and each
+ * net's transistors in the same order, the order of transdefs.js. The order matters: it is the order in which
+ * getNetGroup() walks a group, and so decides which net's state getNetValue() takes when no net in a group is driven.
+ */
+bool ClassSimZ80_AVX2::loadResources(ClassNetlist &netlist)
 {
-    qInfo() << "Loading AVX2-optimized netlist resources from" << dir;
+    qInfo() << "Building the AVX2-optimized netlist";
 
-    if (loadNetNames(dir + "/chip/nodenames.js", false))
+    for (int n = 0; n < MAX_NETS; n++)
     {
-        loadNetNames(dir + "/chip/netnames.js", true);
-
-        ngnd = get("vss");
-        npwr = get("vcc");
-        nclk = get("clk");
-
-        // Cache frequently-accessed net numbers for halfCycle performance
-        n_rfsh = get("_rfsh");
-        n_m1   = get("_m1");
-        n_mreq = get("_mreq");
-        n_rd   = get("_rd");
-        n_wr   = get("_wr");
-        n_iorq = get("_iorq");
-        n_t2   = get("t2");
-        n_t3   = get("t3");
-
-        // Cache data bus nets for setDB performance
-        for (int i = 0; i < 8; i++)
-            n_db[i] = get(QString("db%1").arg(i));
-
-        // Cache address bus nets for readAB performance
-        for (int i = 0; i < 16; i++)
-            n_ab[i] = get(QString("ab%1").arg(i));
-
-        qInfo() << "Checking that vss,vcc,clk nets are numbered 1,2,3";
-        if (ngnd == 1 && npwr == 2 && nclk == 3)
+        const QString &name = netlist.get(net_t(n));
+        if (!name.isEmpty())
         {
-            if (loadTransdefs(dir) && loadPullups(dir))
-            {
-                convertToAVX2Layout();
-                qInfo() << "Completed loading AVX2-optimized netlist resources";
-                return true;
-            }
-        }
-        else
-        {
-            qCritical() << "Expected vss=1, vcc=2, clk=3 but got" << ngnd << npwr << nclk;
+            m_netnames[n] = name;
+            m_netnums[name] = net_t(n);
         }
     }
-    qCritical() << "Loading AVX2-optimized netlist resource failed";
+
+    ngnd = get("vss");
+    npwr = get("vcc");
+    nclk = get("clk");
+
+    // Cache frequently-accessed net numbers for halfCycle performance
+    n_rfsh = get("_rfsh");
+    n_m1   = get("_m1");
+    n_mreq = get("_mreq");
+    n_rd   = get("_rd");
+    n_wr   = get("_wr");
+    n_iorq = get("_iorq");
+    n_t2   = get("t2");
+    n_t3   = get("t3");
+
+    // Cache data bus nets for setDB performance
+    for (int i = 0; i < 8; i++)
+        n_db[i] = get(QString("db%1").arg(i));
+
+    // Cache address bus nets for readAB performance
+    for (int i = 0; i < 16; i++)
+        n_ab[i] = get(QString("ab%1").arg(i));
+
+    qInfo() << "Checking that vss,vcc,clk nets are numbered 1,2,3";
+    if (ngnd == 1 && npwr == 2 && nclk == 3)
+    {
+        if (loadTransistors(netlist))
+        {
+            convertToAVX2Layout();
+            qInfo() << "Completed building the AVX2-optimized netlist";
+            return true;
+        }
+    }
+    else
+    {
+        qCritical() << "Expected vss=1, vcc=2, clk=3 but got" << ngnd << npwr << nclk;
+    }
+    qCritical() << "Building the AVX2-optimized netlist failed";
     return false;
 }
 
-bool ClassSimZ80_AVX2::loadNetNames(const QString fileName, bool loadCustom)
+/*
+ * Copies the transistors, each net's transistor lists, and the pull-ups from the netlist. A transistor the netlist
+ * does not have (transdefs.js lists 32 pull-ups as transistors; ClassNetlist leaves them out) stays all zero here.
+ */
+bool ClassSimZ80_AVX2::loadTransistors(ClassNetlist &netlist)
 {
-    qInfo() << "Loading" << fileName;
-    QFile file(fileName);
-    if (file.open(QFile::ReadOnly | QFile::Text))
+    uint count = 0;
+    for (int t = 0; t < MAX_TRANS; t++)
     {
-        QTextStream in(&file);
-        QString line;
-        QStringList list;
-        while (!in.atEnd())
+        net_t c1, c2;
+        if (netlist.getTnet(tran_t(t), c1, c2))
         {
-            line = in.readLine();
-            int comment = line.indexOf('/');
-            if (comment != -1)
-                line = line.left(comment).trimmed();
-            if (line.indexOf(':') != -1)
-            {
-                line.chop(1);
-                list = line.split(QLatin1Char(':'), Qt::SkipEmptyParts);
-                if (list.length() == 2)
-                {
-                    QString name = list[0].trimmed();
-                    net_t n = list[1].toUInt();
-
-                    if (loadCustom)
-                    {
-                        QStringList buslist = list[1].replace('[', ' ').replace(']', ' ').split(QLatin1Char(','), Qt::SkipEmptyParts);
-                        if (buslist.count() > 1)
-                        {
-                            QVector<net_t> nets;
-                            for (const auto &n : buslist)
-                                nets.append(n.toUInt());
-                            m_buses[name] = nets;
-                        }
-                        else
-                        {
-                            // Same steps as ClassNetlist::loadNetNames, so the two name tables agree: free the
-                            // name from whichever net holds it, then drop the net's own (base) name before
-                            // assigning the custom one. Leaving the base name mapped would make both resolve.
-                            if (m_netnums.contains(name))
-                            {
-                                net_t old = m_netnums[name];
-                                m_netnames[old] = QString();
-                                m_netnums.remove(name);
-                            }
-                            if ((n != 0) && (n < MAX_NETS))
-                            {
-                                if (!m_netnames[n].isEmpty())
-                                    m_netnums.remove(m_netnames[n]);
-                                m_netnames[n] = name;
-                                m_netnums[name] = n;
-                            }
-                        }
-                    }
-                    else
-                    {
-                        if (!m_netnums.contains(name) && m_netnames[n].isEmpty())
-                        {
-                            m_netnames[n] = name;
-                            m_netnums[name] = n;
-                        }
-                    }
-                }
-            }
+            m_transGate[t] = netlist.getTransGate(tran_t(t));
+            m_transC1[t] = c1;
+            m_transC2[t] = c2;
+            m_transOn[t] = 0; // Off by default
+            count++;
         }
-        return true;
     }
-    qCritical() << "Error opening" << fileName;
-    return false;
+
+    // Each net's transistor lists, in the netlist's order
+    QVector<QVector<tran_t>> gates(MAX_NETS), c1c2s(MAX_NETS);
+    m_gatesPoolSize = 0;
+    m_c1c2sPoolSize = 0;
+    for (int n = 0; n < MAX_NETS; n++)
+    {
+        gates[n] = netlist.getGatedTransistors(net_t(n));
+        c1c2s[n] = netlist.getConnectedTransistors(net_t(n));
+        m_gatesPoolSize += gates[n].size();
+        m_c1c2sPoolSize += c1c2s[n].size();
+    }
+
+    // Allocate memory pools (aligned for potential SIMD access)
+    m_gatesPool = static_cast<tran_t*>(_aligned_malloc(m_gatesPoolSize * sizeof(tran_t), CACHE_LINE_SIZE));
+    m_c1c2sPool = static_cast<tran_t*>(_aligned_malloc(m_c1c2sPoolSize * sizeof(tran_t), CACHE_LINE_SIZE));
+
+    if (!m_gatesPool || !m_c1c2sPool)
+    {
+        qCritical() << "Failed to allocate memory pools";
+        return false;
+    }
+
+    // Copy data to pools and set up pointers
+    tran_t* gatesPtr = m_gatesPool;
+    tran_t* c1c2sPtr = m_c1c2sPool;
+
+    for (int n = 0; n < MAX_NETS; n++)
+    {
+        // Gates
+        m_netlist[n].gatesCount = uint16_t(gates[n].size());
+        if (m_netlist[n].gatesCount > 0)
+        {
+            m_netlist[n].gatesTrans = gatesPtr;
+            memcpy(gatesPtr, gates[n].constData(), gates[n].size() * sizeof(tran_t));
+            gatesPtr += gates[n].size();
+        }
+        else
+        {
+            m_netlist[n].gatesTrans = nullptr;
+        }
+
+        // C1C2s
+        m_netlist[n].c1c2sCount = uint16_t(c1c2s[n].size());
+        if (m_netlist[n].c1c2sCount > 0)
+        {
+            m_netlist[n].c1c2sTrans = c1c2sPtr;
+            memcpy(c1c2sPtr, c1c2s[n].constData(), c1c2s[n].size() * sizeof(tran_t));
+            c1c2sPtr += c1c2s[n].size();
+        }
+        else
+        {
+            m_netlist[n].c1c2sTrans = nullptr;
+        }
+    }
+
+    qInfo() << "Loaded" << count << "transistors into AVX2-optimized SoA layout";
+    qInfo() << "Gates pool:" << m_gatesPoolSize << "entries, C1C2s pool:" << m_c1c2sPoolSize << "entries";
+
+    // A net with a pull-up is high at power-up
+    uint pullups = 0;
+    for (int n = 0; n < MAX_NETS; n++)
+    {
+        m_netlist[n].hasPullup = netlist.isNetPulledUp(net_t(n));
+        m_netlist[n].isHigh = m_netlist[n].hasPullup;
+        if (m_netlist[n].hasPullup)
+            pullups++;
+    }
+    qInfo() << "Number of pullups:" << pullups;
+
+    return true;
 }
 
 /*
@@ -276,166 +309,6 @@ void ClassSimZ80_AVX2::eventNetName(Netop op, const QString name, const net_t ne
         m_netnums.remove(oldName);
         m_netnames[net] = QString();
     }
-}
-
-bool ClassSimZ80_AVX2::loadTransdefs(const QString dir)
-{
-    QString transdefs_file = dir + "/chip/transdefs.js";
-    qInfo() << "Loading" << transdefs_file;
-    QFile file(transdefs_file);
-
-    // Temporary storage for building connection lists
-    QVector<tran_t> tempGates[MAX_NETS];
-    QVector<tran_t> tempC1c2s[MAX_NETS];
-
-    if (file.open(QFile::ReadOnly | QFile::Text))
-    {
-        QTextStream in(&file);
-        QString line;
-        QStringList list;
-        uint count = 0, pull_ups = 0;
-
-        while (!in.atEnd())
-        {
-            line = in.readLine();
-            if (line.startsWith('['))
-            {
-                line.replace('[', ' ').replace(']', ' ');
-                line.chop(2);
-                list = line.split(QLatin1Char(','), Qt::SkipEmptyParts);
-                if ((list.length() == 14) && (list[0].length() > 2))
-                {
-                    if (list[13] != "true")
-                    {
-                        QString tnum = list[0].mid(3, list[0].length() - 4);
-                        tran_t i = tnum.toUInt();
-                        Q_ASSERT(i < MAX_TRANS);
-
-                        // Store in SoA format
-                        m_transGate[i] = list[1].toUInt();
-                        m_transC1[i] = list[2].toUInt();
-                        m_transC2[i] = list[3].toUInt();
-                        m_transOn[i] = 0; // Off by default
-
-                        // Normalize: c1 should be the non-power net
-                        if (m_transC1[i] <= nclk)
-                            std::swap(m_transC1[i], m_transC2[i]);
-
-                        // Build connection lists
-                        tempGates[m_transGate[i]].append(i);
-                        tempC1c2s[m_transC1[i]].append(i);
-                        tempC1c2s[m_transC2[i]].append(i);
-
-                        count++;
-                    }
-                    else
-                        pull_ups++;
-                }
-            }
-        }
-
-        if (pull_ups != 32)
-        {
-            qCritical() << "Unexpected number of pull-ups in transdefs.js";
-            return false;
-        }
-
-        // Calculate total pool sizes needed
-        m_gatesPoolSize = 0;
-        m_c1c2sPoolSize = 0;
-        for (int n = 0; n < MAX_NETS; n++)
-        {
-            m_gatesPoolSize += tempGates[n].size();
-            m_c1c2sPoolSize += tempC1c2s[n].size();
-        }
-
-        // Allocate memory pools (aligned for potential SIMD access)
-        m_gatesPool = static_cast<tran_t*>(_aligned_malloc(m_gatesPoolSize * sizeof(tran_t), CACHE_LINE_SIZE));
-        m_c1c2sPool = static_cast<tran_t*>(_aligned_malloc(m_c1c2sPoolSize * sizeof(tran_t), CACHE_LINE_SIZE));
-
-        if (!m_gatesPool || !m_c1c2sPool)
-        {
-            qCritical() << "Failed to allocate memory pools";
-            return false;
-        }
-
-        // Copy data to pools and set up pointers
-        tran_t* gatesPtr = m_gatesPool;
-        tran_t* c1c2sPtr = m_c1c2sPool;
-
-        for (int n = 0; n < MAX_NETS; n++)
-        {
-            // Gates
-            m_netlist[n].gatesCount = uint16_t(tempGates[n].size());
-            if (m_netlist[n].gatesCount > 0)
-            {
-                m_netlist[n].gatesTrans = gatesPtr;
-                memcpy(gatesPtr, tempGates[n].constData(), tempGates[n].size() * sizeof(tran_t));
-                gatesPtr += tempGates[n].size();
-            }
-            else
-            {
-                m_netlist[n].gatesTrans = nullptr;
-            }
-
-            // C1C2s
-            m_netlist[n].c1c2sCount = uint16_t(tempC1c2s[n].size());
-            if (m_netlist[n].c1c2sCount > 0)
-            {
-                m_netlist[n].c1c2sTrans = c1c2sPtr;
-                memcpy(c1c2sPtr, tempC1c2s[n].constData(), tempC1c2s[n].size() * sizeof(tran_t));
-                c1c2sPtr += tempC1c2s[n].size();
-            }
-            else
-            {
-                m_netlist[n].c1c2sTrans = nullptr;
-            }
-        }
-
-        qInfo() << "Loaded" << count << "transistors into AVX2-optimized SoA layout";
-        qInfo() << "Gates pool:" << m_gatesPoolSize << "entries, C1C2s pool:" << m_c1c2sPoolSize << "entries";
-
-        return true;
-    }
-    qCritical() << "Error opening transdefs.js";
-    return false;
-}
-
-bool ClassSimZ80_AVX2::loadPullups(const QString dir)
-{
-    QString segdefs_file = dir + "/chip/segdefs.js";
-    qInfo() << "Loading" << segdefs_file;
-    QFile file(segdefs_file);
-    if (file.open(QFile::ReadOnly | QFile::Text))
-    {
-        QTextStream in(&file);
-        QString line;
-        QStringList list;
-        uint count = 0;
-
-        while (!in.atEnd())
-        {
-            line = in.readLine();
-            if (line.startsWith('['))
-            {
-                line = line.mid(2, line.length() - 4);
-                list = line.split(',');
-                if (list.length() > 4)
-                {
-                    uint i = list[0].toUInt();
-                    Q_ASSERT(i < MAX_NETS);
-                    m_netlist[i].hasPullup = list[1].contains('+');
-                    m_netlist[i].isHigh = list[1].contains('+');
-                    if (m_netlist[i].hasPullup)
-                        count++;
-                }
-            }
-        }
-        qInfo() << "Number of pullups:" << count;
-        return true;
-    }
-    qCritical() << "Error opening segdefs.js";
-    return false;
 }
 
 void ClassSimZ80_AVX2::convertToAVX2Layout()
@@ -615,7 +488,7 @@ uint ClassSimZ80_AVX2::doColdReset()
 {
     stopAndWait();
 
-    // As the constructor and loadPullups() leave them: no net driven, only the pulled-up nets pulled high
+    // As the constructor and loadTransistors() leave them: no net driven, only the pulled-up nets pulled high
     for (NetAVX2 &net : m_netlist)
     {
         net.state = false;

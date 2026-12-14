@@ -8,6 +8,8 @@
 #include <QTimer>
 #include <QHash>
 
+class ClassNetlist;
+
 // Cache line size for alignment
 #define CACHE_LINE_SIZE 64
 
@@ -37,7 +39,7 @@ public:
     explicit ClassSimZ80_AVX2();
     ~ClassSimZ80_AVX2();
 
-    bool loadResources(const QString dir);  // Load and convert netlist data
+    bool loadResources(ClassNetlist &netlist); // Builds this simulator's netlist from the loaded one
     bool initChip();                        // One-time chip initialization
     void readState(z80state &z);            // Reads chip state into a state structure
     uint doReset();                         // Run chip reset sequence
@@ -157,7 +159,6 @@ private:
     // Net name lookup
     QString m_netnames[MAX_NETS];
     QHash<QString, net_t> m_netnums;
-    QHash<QString, QVector<net_t>> m_buses;
 
     //==================== TIMER/STATE ====================
 
@@ -173,9 +174,7 @@ private:
 
     //==================== RESOURCE LOADING ====================
 
-    bool loadNetNames(const QString fileName, bool loadCustom);
-    bool loadTransdefs(const QString dir);
-    bool loadPullups(const QString dir);
+    bool loadTransistors(ClassNetlist &netlist);
     void convertToAVX2Layout();
 };
 

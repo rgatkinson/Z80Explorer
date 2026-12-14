@@ -303,7 +303,10 @@ bool ClassNetlist::loadTransdefs(const QString dir)
 }
 
 /*
- * Pullups are defined in the segdefs.js file
+ * Pullups are defined in the segdefs.js file. Each line is one segment of a net: its net number, '+' if the net
+ * has a pull-up ('-' if not), then the segment's layer and polygon. Only the first two fields are read; the rest,
+ * most of the line and most of the file, serves only the die images, and splitting it into fields made this the
+ * slowest part of loading the netlist.
  */
 bool ClassNetlist::loadPullups(const QString dir)
 {
@@ -314,24 +317,26 @@ bool ClassNetlist::loadPullups(const QString dir)
     {
         QTextStream in(&file);
         QString line;
-        QStringList list;
         while (!in.atEnd())
         {
             line = in.readLine();
             if (line.startsWith('['))
             {
-                line = line.mid(2, line.length() - 4);
-                list = line.split(',');
-                if (list.length() > 4)
+                const QStringView fields = QStringView(line).mid(2, line.length() - 4);
+                // Five fields or more (four commas): the net, the pull-up, then the segment's layer and polygon
+                if (fields.count(u',') >= 4)
                 {
-                    uint i = list[0].toUInt();
+                    const qsizetype comma1 = fields.indexOf(u',');
+                    const qsizetype comma2 = fields.indexOf(u',', comma1 + 1);
+                    uint i = fields.left(comma1).toUInt();
                     Q_ASSERT(i < MAX_NETS);
                     // Net has a (permanent) pull-up resistor and it is high on a power-up
-                    m_netlist[i].hasPullup = list[1].contains('+');
-                    m_netlist[i].isHigh = list[1].contains('+');
+                    const bool pullup = fields.mid(comma1 + 1, comma2 - comma1 - 1).contains(u'+');
+                    m_netlist[i].hasPullup = pullup;
+                    m_netlist[i].isHigh = pullup;
                 }
                 else
-                    qWarning() << "Invalid line" << line;
+                    qWarning() << "Invalid line" << fields;
             }
         }
         uint count = std::count_if(m_netlist.begin(), m_netlist.end(), [](Net &net) { return net.hasPullup; });

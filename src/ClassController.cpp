@@ -41,34 +41,42 @@ bool ClassController::init(QJSEngine *sc, bool batch)
 #endif
     QString resDir = settings.value("ResourceDir", QDir::cleanPath(defaultResDir)).toString();
 
+    // Batch mode writes no settings and no files at start-up, and shows no dialog: a caller may run many batch runs
+    // at once, and nobody is at the screen to answer a dialog. The layermap serves only the die images, which batch
+    // mode does not load (below), so it neither looks for the layermap, nor decompresses it, nor records where it is.
+    // The resource folder comes from the settings, as the GUI last recorded it, or else is the default.
 #if HAVE_PREBUILT_LAYERMAP
-    // Check if the current resource path contains required resource(s)
-    qInfo() << "Checking for resource/chip/layermap.bin";
-    while (!QFile::exists(resDir + "/chip/layermap.bin") && !QFile::exists(resDir + "/chip/layermap.qz"))
+    if (!batch)
     {
-        // Prompts the user to select the chip resource folder. The picker accepts the layermap file inside
-        // resource/chip/; the chosen file's grandparent is taken as the resource root.
-        QString fileName = QFileDialog::getOpenFileName(nullptr,
-        "Select chip/layermap.bin or chip/layermap.qz inside the application resource folder", "layermap.*", "Any file (*.*)");
-        if (!fileName.isEmpty())
-            resDir = QFileInfo(QFileInfo(fileName).path()).path();
-        else
-            return false;
+        // Check if the current resource path contains required resource(s)
+        qInfo() << "Checking for resource/chip/layermap.bin";
+        while (!QFile::exists(resDir + "/chip/layermap.bin") && !QFile::exists(resDir + "/chip/layermap.qz"))
+        {
+            // Prompts the user to select the chip resource folder. The picker accepts the layermap file inside
+            // resource/chip/; the chosen file's grandparent is taken as the resource root.
+            QString fileName = QFileDialog::getOpenFileName(nullptr,
+            "Select chip/layermap.bin or chip/layermap.qz inside the application resource folder", "layermap.*", "Any file (*.*)");
+            if (!fileName.isEmpty())
+                resDir = QFileInfo(QFileInfo(fileName).path()).path();
+            else
+                return false;
+        }
+        if (!QFile::exists(resDir + "/chip/layermap.bin"))
+        {
+            // Attempt to uncompress it proceeding to load it
+            if (!::controller.uncompressFile(resDir + "/chip/layermap.qz", resDir + "/chip/layermap.bin"))
+                return false;
+        }
+        settings.setValue("ResourceDir", resDir);
     }
-    if (!QFile::exists(resDir + "/chip/layermap.bin"))
-    {
-        // Attempt to uncompress it proceeding to load it
-        if (!::controller.uncompressFile(resDir + "/chip/layermap.qz", resDir + "/chip/layermap.bin"))
-            return false;
-    }
-    settings.setValue("ResourceDir", resDir);
 #endif
     QDir::setCurrent(resDir);
 
     // QSettings migration: stale absolute paths from before the resource/ subfolder split. If the stored
     // value still points at the old default-shaped location and no file is there, but the matching file
     // does exist under the new user/ subfolder, rewrite the entry. Leave non-default paths alone (the
-    // user explicitly customised them).
+    // user explicitly customised them). Not in batch mode, which writes no settings; the one such path it
+    // reads, colorsFile, falls back below to the same file the migration would have chosen.
     auto migrateUserKey = [&settings, &resDir](const QString &key, const QString &basename)
     {
         QString stored = settings.value(key).toString();
@@ -78,11 +86,14 @@ bool ClassController::init(QJSEngine *sc, bool batch)
         if ((stored == oldDefault) && !QFile::exists(stored) && QFile::exists(newDefault))
             settings.setValue(key, newDefault);
     };
-    migrateUserKey("colorsFile", "colors.json");
-    for (const QString &key : settings.allKeys())
+    if (!batch)
     {
-        if (key.startsWith("waveform-"))
-            migrateUserKey(key, key + ".json");
+        migrateUserKey("colorsFile", "colors.json");
+        for (const QString &key : settings.allKeys())
+        {
+            if (key.startsWith("waveform-"))
+                migrateUserKey(key, key + ".json");
+        }
     }
 
     // Load tips before netnames.js so that custom-net comments in netnames.js
@@ -103,11 +114,11 @@ bool ClassController::init(QJSEngine *sc, bool batch)
         return false;
     }
 #if USE_AVX2_SIM
-    // Initialize the AVX2 optimized simulator
+    // Initialize the AVX2 optimized simulator, from the netlist just loaded
     qInfo() << "Initializing AVX2 optimized simulator...";
-    if (!m_simz80avx2.loadResources(resDir) || !m_simz80avx2.initChip())
+    if (!m_simz80avx2.loadResources(m_simz80) || !m_simz80avx2.initChip())
     {
-        qCritical() << "Unable to initialize AVX2 optimized simulator from" << resDir;
+        qCritical() << "Unable to initialize AVX2 optimized simulator";
         return false;
     }
     qInfo() << "AVX2 optimized simulator initialized successfully";
@@ -172,8 +183,10 @@ bool ClassController::init(QJSEngine *sc, bool batch)
     for (uint i = 1; i <= 4; i++)
         m_saveItems.append({ QString("waveform-%1").arg(i), QString("Waveform %1").arg(i), {}, {} });
 
-    // Initialize the schematic generation properties
-    DialogEditSchematic::init();
+    // Initialize the schematic generation properties. This writes their defaults into the settings, so batch mode,
+    // which writes no settings and whose scripts draw no schematics, does without it.
+    if (!batch)
+        DialogEditSchematic::init();
 
     // The command socket's handler is connected exactly once, here. m_server outlives every stop and restart
     // of its listener, so connecting in startSocketServer() would add one more handler per restart and run

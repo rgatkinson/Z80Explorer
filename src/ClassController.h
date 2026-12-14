@@ -32,7 +32,8 @@ class ClassController : public QObject
 public:
     explicit ClassController() {};
     // Initialize controller classes and variables. Batch mode (main.cpp, --batch) loads only what the simulation
-    // needs: no die images, no servers and no init.js.
+    // needs: no die images, no servers and no init.js. It writes no settings and no files at start-up, and shows no
+    // dialog, so that many batch runs may run at once.
     bool init(QJSEngine *, bool batch = false);
     void stopServers();                         // Tear down long-running background servers (MCP, SOCKET)
     void applyServerSettings();                 // Runtime reconciliation of server enable/port
