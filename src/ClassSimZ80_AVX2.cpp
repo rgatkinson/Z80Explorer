@@ -877,7 +877,8 @@ void ClassSimZ80_AVX2::setDataPinsHiZ(bool on)
 void ClassSimZ80_AVX2::handleMemRead(uint16_t ab)
 {
     uint8_t db = ::controller.readMem(ab);
-    setDB(db);
+    if (m_readsDriveDB)
+        setDB(db);
 }
 
 void ClassSimZ80_AVX2::handleMemWrite(uint16_t ab)
@@ -889,7 +890,8 @@ void ClassSimZ80_AVX2::handleMemWrite(uint16_t ab)
 void ClassSimZ80_AVX2::handleIORead(uint16_t ab)
 {
     uint8_t db = ::controller.readIO(ab);
-    setDB(db);
+    if (m_readsDriveDB)
+        setDB(db);
 }
 
 void ClassSimZ80_AVX2::handleIOWrite(uint16_t ab)
@@ -901,7 +903,8 @@ void ClassSimZ80_AVX2::handleIOWrite(uint16_t ab)
 void ClassSimZ80_AVX2::handleIrq()
 {
     uint8_t db = ::controller.readIO(0x81);
-    setDB(db);
+    if (m_readsDriveDB)
+        setDB(db);
 }
 
 //=============================================================================

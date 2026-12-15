@@ -309,7 +309,8 @@ inline void ClassSimZ80::halfCycle()
 inline void ClassSimZ80::handleMemRead(uint16_t ab)
 {
     uint8_t db = ::controller.readMem(ab);
-    setDB(db);
+    if (m_readsDriveDB)
+        setDB(db);
 }
 
 inline void ClassSimZ80::handleMemWrite(uint16_t ab)
@@ -321,7 +322,8 @@ inline void ClassSimZ80::handleMemWrite(uint16_t ab)
 inline void ClassSimZ80::handleIORead(uint16_t ab)
 {
     uint8_t db = ::controller.readIO(ab);
-    setDB(db);
+    if (m_readsDriveDB)
+        setDB(db);
 }
 
 inline void ClassSimZ80::handleIOWrite(uint16_t ab)
@@ -334,7 +336,8 @@ inline void ClassSimZ80::handleIrq()
 {
     // IO address 0x81 holds the value to be shown on the bus
     uint8_t db = ::controller.readIO(0x81);
-    setDB(db);
+    if (m_readsDriveDB)
+        setDB(db);
 }
 
 inline void ClassSimZ80::setDB(uint8_t db)

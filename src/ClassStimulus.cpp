@@ -9,7 +9,8 @@
  * Loads a schedule from a text file, replacing the current one. Each line is "<half-cycle> <pin> <level>": the
  * half-cycle a decimal number, the pin one of int, nmi, busrq, wait, reset (case-insensitive; a leading underscore is
  * allowed), the level 0 or 1. Or the pin is db, and the level a byte in hexadecimal to drive onto the data pins, or z
- * to drive none. Blank lines and text after a '#' are ignored. Returns false, with the reason in error, if the file
+ * to drive none. Or the pin is serve, and the level 0 to stop the trickbox's reads driving the data pins, or 1 to let
+ * them again. Blank lines and text after a '#' are ignored. Returns false, with the reason in error, if the file
  * cannot be read or a line is not valid; the schedule is then left empty.
  */
 bool ClassStimulus::load(const QString &fileName, QString &error)
@@ -43,6 +44,8 @@ bool ClassStimulus::load(const QString &fileName, QString &error)
         const QString value = fields.value(2).toLower();
         int index = pins.indexOf(pin);
         int level = -1;
+        if (pin == "serve")
+            index = Serve;
         if (index >= 0)
         {
             level = int(value.toUInt(&okLevel));
@@ -61,7 +64,7 @@ bool ClassStimulus::load(const QString &fileName, QString &error)
         }
         if ((fields.count() != 3) || !okCycle || (index < 0) || !okLevel)
         {
-            error = QString("%1:%2: expected \"<half-cycle> <int|nmi|busrq|wait|reset> <0|1>\" or \"<half-cycle> db <hex byte|z>\"")
+            error = QString("%1:%2: expected \"<half-cycle> <int|nmi|busrq|wait|reset|serve> <0|1>\" or \"<half-cycle> db <hex byte|z>\"")
                         .arg(fileName).arg(lineNumber);
             return false;
         }
@@ -73,6 +76,16 @@ bool ClassStimulus::load(const QString &fileName, QString &error)
     m_events = events;
     m_fileName = fileName;
     return true;
+}
+
+/*
+ * Starts the schedule again, and lets the trickbox's reads drive the data pins again, as they do until a serve event
+ * says otherwise
+ */
+void ClassStimulus::rewind()
+{
+    m_next = 0;
+    ::controller.getSimZ80().setReadsDriveDB(true);
 }
 
 void ClassStimulus::clear()
@@ -94,6 +107,8 @@ void ClassStimulus::onTick(uint hcycle)
         const Event &e = m_events[m_next++];
         if (e.pin == DataPins)
             ::controller.getSimZ80().driveDB(e.level);
+        else if (e.pin == Serve)
+            ::controller.getSimZ80().setReadsDriveDB(e.level);
         else
             ::controller.getSimZ80().setPin(e.pin, pin_t(e.level));
     }

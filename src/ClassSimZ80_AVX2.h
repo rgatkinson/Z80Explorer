@@ -50,6 +50,8 @@ public:
     bool setPin(uint index, pin_t p);       // Sets an input pin to a value
     void driveDB(int db);                   // Drives the data pins from outside to db (0-255), or lets go of them (-1)
     void setDataPinsHiZ(bool on);           // Data pins read as floating unless the chip drives them
+    void setReadsDriveDB(bool on)           // Whether the trickbox's reads drive the data pins (the default) or not: the stimulus's serve events
+        { m_readsDriveDB = on; }
     bool isRunning() { return m_runcount; }
     uint16_t getPC();
     uint getCurrentHCycle() { return m_hcycletotal; }
@@ -168,6 +170,7 @@ private:
     QAtomicInt m_runcount {};
     QAtomicInt m_hcyclecnt {};
     QAtomicInt m_hcycletotal {};
+    bool m_readsDriveDB {true};     // The trickbox's memory, IO and interrupt reads drive the data pins
     // The sim thread of the last run. m_runcount drops to zero the moment a stop is requested, while the
     // thread is still finishing its current halfCycle(); only this future says when it has really left.
     QFuture<void> m_future;
